@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -50,11 +51,11 @@ class AppFlowTest {
     waitFor(hasText("Add to stock"))
     rule.onNode(hasSetTextAction() and hasText("Item")).performTextInput("Milk")
     rule.onNode(hasText("Add") and hasClickAction()).performClick()
-    waitFor(hasText("Use 1"))
+    waitFor(hasContentDescription("Use 1"))
     waitFor(hasText("Fridge", substring = true))
 
     // Use the only one: the message offers to put it on the list.
-    rule.onNode(hasText("Use 1") and hasClickAction()).performClick()
+    rule.onNode(hasContentDescription("Use 1") and hasClickAction()).performClick()
     waitFor(hasText("Used Milk", substring = true))
     rule.onNodeWithText("Add to list").performClick()
     waitFor(hasText("Milk is on the list"))
@@ -63,7 +64,8 @@ class AppFlowTest {
     tab("Use first")
     waitFor(hasText("7 days"))
     tab("Scan")
-    waitFor(hasText("Or type a barcode"))
+    waitFor(hasContentDescription("Type a barcode"))
+    waitFor(hasText("Put away") and hasClickAction())
 
     // Shopping list: add a line by typing.
     tab("List")

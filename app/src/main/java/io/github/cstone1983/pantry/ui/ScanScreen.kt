@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package io.github.cstone1983.pantry.ui
 
@@ -16,30 +16,57 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.AddShoppingCart
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.RemoveCircle
+import androidx.compose.material.icons.filled.ShoppingCartCheckout
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,13 +79,24 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
@@ -67,82 +105,339 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import io.github.cstone1983.pantry.domain.Categories
 import io.github.cstone1983.pantry.domain.ExpiryChoice
+import io.github.cstone1983.pantry.domain.NewItemAction
 import io.github.cstone1983.pantry.domain.ScanDebouncer
 import io.github.cstone1983.pantry.domain.ScanMode
+import io.github.cstone1983.pantry.domain.ScanModes
 import java.util.concurrent.Executors
 
-/** Pick a mode once, then scan items one after another: one scan, one action, no forms. */
+/** The camera reads barcodes; what each scan does is the mode picked below it. */
+fun ScanMode.icon(): ImageVector = when (this) {
+  ScanMode.ADD -> Icons.Filled.AddCircle
+  ScanMode.USE -> Icons.Filled.RemoveCircle
+  ScanMode.PUT_AWAY -> Icons.Filled.ShoppingCartCheckout
+  ScanMode.OPEN -> Icons.Filled.LockOpen
+  ScanMode.TOSS -> Icons.Filled.Delete
+  ScanMode.LIST -> Icons.Filled.AddShoppingCart
+}
+
+/** What the mode is doing, as a short heading over the camera. */
+fun ScanMode.doing(): String = when (this) {
+  ScanMode.ADD -> "Adding"
+  ScanMode.USE -> "Using up"
+  ScanMode.PUT_AWAY -> "Putting away"
+  ScanMode.OPEN -> "Opening"
+  ScanMode.TOSS -> "Throwing out"
+  ScanMode.LIST -> "Adding to the list"
+}
+
+fun ScanMode.hint(): String = when (this) {
+  ScanMode.ADD -> "Each scan adds 1, with the usual place and date"
+  ScanMode.USE -> "Each scan uses 1 up. Opened packs go first."
+  ScanMode.PUT_AWAY -> "Each scan adds 1 to stock and takes it off the list"
+  ScanMode.OPEN -> "Each scan marks 1 opened"
+  ScanMode.TOSS -> "Each scan records 1 thrown out"
+  ScanMode.LIST -> "Each scan puts the item on the shopping list"
+}
+
+/**
+ * Pick a mode once, then scan items one after another: one scan, one action, no forms.
+ * On a wide screen (the open Fold) the camera sits on the left and the controls on the right;
+ * on a narrow one the controls sit under the camera. Either way they are outside the camera's box.
+ */
 @Composable
 fun ScanScreen(vm: MainViewModel, state: UiState) {
   val context = LocalContext.current
   val mode by vm.scanMode.collectAsStateWithLifecycle()
   val newItem by vm.newItem.collectAsStateWithLifecycle()
+  val scans by vm.scans.collectAsStateWithLifecycle()
+  val notice by vm.modeNotice.collectAsStateWithLifecycle()
   var hasCamera by remember {
     mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
   }
   val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCamera = it }
   LaunchedEffect(Unit) { if (!hasCamera) askCamera.launch(Manifest.permission.CAMERA) }
-  var typed by remember { mutableStateOf("") }
+  var typing by remember { mutableStateOf(false) }
+  var doneShopping by remember { mutableStateOf(false) }
   var torch by remember { mutableStateOf(false) }
   val debouncer = remember { ScanDebouncer() }
   val beeper = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60) }.getOrNull() }
   DisposableEffect(Unit) { onDispose { beeper?.release() } }
 
-  Column(Modifier.fillMaxSize()) {
-    Row(
-      Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      ScanMode.entries.forEach { m -> FilterChip(selected = mode == m, onClick = { vm.setScanMode(m) }, label = { Text(m.label) }) }
-    }
-    Text(
-      when (mode) {
-        ScanMode.ADD -> "Each scan adds one to stock, with the usual place and date."
-        ScanMode.USE -> "Each scan uses one up. Opened packs go first, then the oldest."
-        ScanMode.OPEN -> "Each scan marks one opened, which moves its date earlier where that matters."
-        ScanMode.TOSS -> "Each scan records one thrown out."
-        ScanMode.LIST -> "Each scan puts the item on the shopping list."
-      },
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 16.dp),
-    )
-    Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
-      if (hasCamera) {
-        CameraScanner(
-          active = newItem == null,
-          torch = torch,
-          onCode = { code ->
-            if (debouncer.accept(code, System.currentTimeMillis())) {
-              runCatching { beeper?.startTone(ToneGenerator.TONE_PROP_BEEP, 120) }
-              vm.onScanned(code)
-            }
-          },
-          modifier = Modifier.fillMaxSize(),
-        )
-        FilledIconButton(onClick = { torch = !torch }, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-          Icon(if (torch) Icons.Filled.FlashlightOff else Icons.Filled.FlashlightOn, "Light")
-        }
-      } else {
-        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-          Text("The camera is needed to scan barcodes.")
-          Button(onClick = { askCamera.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
-        }
+  // Tell the view model when the screen is in use, so the mode only resets after time away.
+  val owner = LocalLifecycleOwner.current
+  DisposableEffect(owner) {
+    val observer = LifecycleEventObserver { _, e ->
+      when (e) {
+        Lifecycle.Event.ON_START -> vm.onScanScreen(true)
+        Lifecycle.Event.ON_STOP -> vm.onScanScreen(false)
+        else -> Unit
       }
     }
-    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      OutlinedTextField(
-        value = typed, onValueChange = { typed = it.filter { c -> !c.isWhitespace() } }, singleLine = true,
-        placeholder = { Text("Or type a barcode") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { if (typed.isNotBlank()) { vm.onScanned(typed); typed = "" } }),
-        modifier = Modifier.weight(1f),
-      )
-      TextButton(enabled = typed.isNotBlank(), onClick = { vm.onScanned(typed); typed = "" }) { Text("Go") }
+    owner.lifecycle.addObserver(observer)
+    onDispose {
+      owner.lifecycle.removeObserver(observer)
+      vm.onScanScreen(false)
     }
   }
 
+  val onCode: (String) -> Unit = { code ->
+    if (debouncer.accept(code, System.currentTimeMillis())) {
+      runCatching { beeper?.startTone(ToneGenerator.TONE_PROP_BEEP, 120) }
+      vm.onScanned(code)
+    }
+  }
+  val camera: @Composable (Modifier) -> Unit = { m ->
+    CameraPanel(
+      hasCamera = hasCamera, active = newItem == null, torch = torch, mode = mode,
+      onTorch = { torch = !torch }, onType = { typing = true },
+      onAllow = { askCamera.launch(Manifest.permission.CAMERA) }, onCode = onCode, modifier = m,
+    )
+  }
+  val wide = LocalConfiguration.current.screenWidthDp >= WIDE_DP
+
+  if (wide) {
+    Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+      camera(Modifier.weight(1.15f).fillMaxHeight())
+      Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+        ModePicker(mode, wrap = true) { vm.setScanMode(it) }
+        notice?.let { ModeNotice(it) { vm.dismissModeNotice() } }
+        if (mode == ScanMode.PUT_AWAY) DoneShoppingButton { doneShopping = true }
+        ScanLog(vm, scans, max = 8)
+      }
+    }
+  } else {
+    Column(Modifier.fillMaxSize()) {
+      camera(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp))
+      ModePicker(mode, wrap = false) { vm.setScanMode(it) }
+      notice?.let { ModeNotice(it) { vm.dismissModeNotice() } }
+      if (mode == ScanMode.PUT_AWAY) DoneShoppingButton { doneShopping = true }
+      ScanLog(vm, scans, max = 1)
+    }
+  }
+
+  if (typing) TypeBarcodeDialog(onDismiss = { typing = false }) { vm.onScanned(it); typing = false }
+  if (doneShopping) DoneShoppingDialog(vm, state) { doneShopping = false }
   newItem?.let { NewItemDialog(vm, state, it) }
+}
+
+/** The camera in a rounded box, with the mode over it and the light and keyboard buttons. */
+@Composable
+private fun CameraPanel(
+  hasCamera: Boolean,
+  active: Boolean,
+  torch: Boolean,
+  mode: ScanMode,
+  onTorch: () -> Unit,
+  onType: () -> Unit,
+  onAllow: () -> Unit,
+  onCode: (String) -> Unit,
+  modifier: Modifier,
+) {
+  Box(modifier.testTag("camera").clip(RoundedCornerShape(24.dp)).background(Color(0xFF0B0D0C))) {
+    if (hasCamera) {
+      CameraScanner(active = active, torch = torch, onCode = onCode, modifier = Modifier.fillMaxSize())
+      Viewfinder(Modifier.fillMaxSize())
+    } else {
+      Column(
+        Modifier.align(Alignment.Center).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text("The camera is needed to scan barcodes.", color = Color.White)
+        Button(onClick = onAllow) { Text("Allow camera") }
+      }
+    }
+    Row(Modifier.align(Alignment.TopEnd).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      OverlayButton(Icons.Filled.Keyboard, "Type a barcode", onType)
+      if (hasCamera) OverlayButton(if (torch) Icons.Filled.FlashlightOff else Icons.Filled.FlashlightOn, "Light", onTorch)
+    }
+    ModeBanner(mode, Modifier.align(Alignment.BottomStart).padding(12.dp))
+  }
+}
+
+@Composable
+private fun OverlayButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+  IconButton(
+    onClick = onClick,
+    colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xB810130F), contentColor = Color.White),
+    modifier = Modifier.size(44.dp),
+  ) { Icon(icon, label) }
+}
+
+/** Corner marks in the middle of the camera, where the barcode goes. */
+@Composable
+private fun Viewfinder(modifier: Modifier) {
+  val accent = Color(0xFF7FD6A0)
+  Canvas(modifier) {
+    val w = size.width * 0.7f
+    val h = minOf(size.height * 0.4f, w * 0.6f)
+    val left = (size.width - w) / 2
+    val top = (size.height - h) / 2
+    val arm = minOf(w, h) * 0.18f
+    val stroke = 4.dp.toPx()
+    fun corner(x: Float, y: Float, dx: Float, dy: Float) {
+      drawLine(accent, Offset(x, y), Offset(x + dx * arm, y), stroke, StrokeCap.Round)
+      drawLine(accent, Offset(x, y), Offset(x, y + dy * arm), stroke, StrokeCap.Round)
+    }
+    corner(left, top, 1f, 1f)
+    corner(left + w, top, -1f, 1f)
+    corner(left, top + h, 1f, -1f)
+    corner(left + w, top + h, -1f, -1f)
+  }
+}
+
+/** Says what a scan will do right now, over the camera picture. */
+@Composable
+private fun ModeBanner(mode: ScanMode, modifier: Modifier) {
+  Row(
+    modifier.background(Color(0xB810130F), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Box(Modifier.size(32.dp).background(Color(0xFF7FD6A0), CircleShape), contentAlignment = Alignment.Center) {
+      Icon(mode.icon(), null, tint = Color(0xFF10130F), modifier = Modifier.size(20.dp))
+    }
+    Column(Modifier.padding(start = 10.dp)) {
+      Text(mode.doing(), color = Color.White, style = MaterialTheme.typography.titleSmall)
+      Text(mode.hint(), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+    }
+  }
+}
+
+/** The mode buttons, always outside the camera's box. */
+@Composable
+private fun ModePicker(mode: ScanMode, wrap: Boolean, onPick: (ScanMode) -> Unit) {
+  GroupLabel("Mode", modifier = Modifier.padding(top = 4.dp))
+  val chip: @Composable (ScanMode) -> Unit = { m -> PillChip(selected = mode == m, onClick = { onPick(m) }, label = m.label, icon = m.icon()) }
+  if (wrap) {
+    FlowRow(
+      Modifier.fillMaxWidth().testTag("modes").padding(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) { ScanMode.entries.forEach { chip(it) } }
+  } else {
+    Row(
+      Modifier.fillMaxWidth().testTag("modes").horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) { ScanMode.entries.forEach { chip(it) } }
+  }
+}
+
+/** The note shown when the mode went back to "use up" by itself. */
+@Composable
+private fun ModeNotice(text: String, onDismiss: () -> Unit) {
+  Row(
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+      .background(pantryColors.warnBg, RoundedCornerShape(16.dp)).padding(start = 14.dp, end = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(text, color = pantryColors.warn, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    TextButton(onClick = onDismiss) { Text("OK") }
+  }
+}
+
+@Composable
+private fun DoneShoppingButton(onClick: () -> Unit) {
+  OutlinedButton(
+    onClick = onClick, border = BorderStroke(1.dp, pantryColors.line),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+  ) { Text("Done shopping") }
+}
+
+/** The last scan (and, with room, the ones before it), each with Undo and "One more". */
+@Composable
+private fun ScanLog(vm: MainViewModel, scans: List<ScanEntry>, max: Int) {
+  val last = scans.firstOrNull()
+  GroupLabel("Last scan")
+  if (last == null) {
+    Text(
+      "Nothing scanned yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp),
+    )
+    return
+  }
+  GroupCard(Modifier.padding(bottom = 8.dp)) { ScanRow(vm, last, big = true) }
+  val earlier = scans.drop(1).take(max - 1)
+  if (earlier.isNotEmpty()) {
+    GroupLabel("Earlier", scans.size - 1)
+    GroupCard(Modifier.padding(bottom = 16.dp)) {
+      earlier.forEachIndexed { i, e ->
+        if (i > 0) RowDivider()
+        ScanRow(vm, e, big = false)
+      }
+    }
+  }
+}
+
+@Composable
+private fun ScanRow(vm: MainViewModel, e: ScanEntry, big: Boolean) {
+  Column(Modifier.fillMaxWidth().padding(12.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      ProductPicture(vm.images, e.imageFile, e.category, if (big) 48.dp else 40.dp)
+      Column(Modifier.weight(1f).padding(start = 12.dp)) {
+        Text(e.name, style = if (big) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+          e.text, style = MaterialTheme.typography.bodySmall,
+          color = if (e.undone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+          fontWeight = if (e.undone) FontWeight.Normal else FontWeight.SemiBold,
+          maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+    if (!e.undone && (e.eventId != null || e.offerList)) {
+      Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+        if (e.offerList && e.productId != null) TextButton(onClick = { vm.addProductToList(e.productId) }) { Text("Add to list") }
+        if (big && e.mode != null) TextButton(onClick = { vm.repeatScan(e) }) { Text("One more") }
+        if (e.eventId != null) TextButton(onClick = { vm.undoScan(e) }) { Text("Undo") }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TypeBarcodeDialog(onDismiss: () -> Unit, onGo: (String) -> Unit) {
+  var typed by remember { mutableStateOf("") }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Type a barcode") },
+    text = {
+      OutlinedTextField(
+        value = typed, onValueChange = { typed = it.filter { c -> !c.isWhitespace() } }, singleLine = true,
+        placeholder = { Text("The numbers under the bars") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { if (typed.isNotBlank()) onGo(typed) }),
+        modifier = Modifier.fillMaxWidth(),
+      )
+    },
+    confirmButton = { TextButton(enabled = typed.isNotBlank(), onClick = { onGo(typed) }) { Text("Go") } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+  )
+}
+
+/** After putting the shopping away: what's still on the list, to keep or take off. */
+@Composable
+private fun DoneShoppingDialog(vm: MainViewModel, state: UiState, onDismiss: () -> Unit) {
+  val left = state.list
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(if (left.isEmpty()) "All put away" else "Still on the list") },
+    text = {
+      if (left.isEmpty()) {
+        Text("Nothing is left on the shopping list.")
+      } else {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text("You didn't scan these. Keep them on the list for next time, or take them off?")
+          left.forEach { Text("• " + (if (it.qty > 1) "${it.qty} × " else "") + it.name) }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = { if (left.isNotEmpty()) vm.clearFromList(left.map { it.id }); onDismiss() }) {
+        Text(if (left.isEmpty()) "OK" else "Take them off")
+      }
+    },
+    dismissButton = { if (left.isNotEmpty()) TextButton(onClick = onDismiss) { Text("Keep them") } },
+  )
 }
 
 /** Camera preview that reports barcodes. Analysis pauses while [active] is false. */
@@ -150,7 +445,15 @@ fun ScanScreen(vm: MainViewModel, state: UiState) {
 private fun CameraScanner(active: Boolean, torch: Boolean, onCode: (String) -> Unit, modifier: Modifier = Modifier) {
   val context = LocalContext.current
   val owner = LocalLifecycleOwner.current
-  val previewView = remember { PreviewView(context) }
+  // A TextureView rather than the default SurfaceView. A SurfaceView ignores the rounded box it
+  // sits in: scaled to fill, it spilled past the box on the open Fold and blanked the mode
+  // buttons drawn above it.
+  val previewView = remember {
+    PreviewView(context).apply {
+      implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+      scaleType = PreviewView.ScaleType.FILL_CENTER
+    }
+  }
   val activeNow = rememberUpdatedState(active)
   val callback = rememberUpdatedState(onCode)
   var camera by remember { mutableStateOf<Camera?>(null) }
@@ -202,36 +505,69 @@ private fun analyze(
     .addOnCompleteListener { proxy.close() }
 }
 
-/** The picture that will be saved with a new item, with ways to take or pick a different one. */
+/**
+ * The photo for a new item. Open Food Facts' photo shows large with a choice to keep it or take
+ * one's own; with no photo, taking one is the main button.
+ */
 @Composable
 private fun NewItemPicture(vm: MainViewModel, pending: NewItemState, category: String, photos: PhotoActions) {
-  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-    val file = pending.picture
-    if (file != null) {
-      PreviewPicture(vm.images, file, 96.dp)
-    } else {
-      ProductPicture(vm.images, null, category, 96.dp)
-    }
-    Column(Modifier.weight(1f)) {
-      Text(
-        when {
-          pending.fetchingPicture -> "Getting the picture…"
-          file != null && pending.pictureIsOwn -> "Your photo"
-          file != null -> "Photo from Open Food Facts"
-          else -> "No picture found. Take one so it's easy to spot in your lists."
-        },
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Row {
-        TextButton(onClick = photos.takePhoto) { Text(if (file == null) "Take photo" else "Retake") }
-        TextButton(onClick = photos.choosePhoto) { Text("Choose") }
+  Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+    val shown = pending.picture
+    Box(Modifier.size(160.dp), contentAlignment = Alignment.Center) {
+      when {
+        shown != null -> PreviewPicture(vm.images, shown, 160.dp)
+        pending.fetchingPicture -> Box(
+          Modifier.size(160.dp).background(pantryColors.thumb, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center,
+        ) { CircularProgressIndicator() }
+        else -> ProductPicture(vm.images, null, category, 160.dp)
       }
     }
+    Text(
+      when {
+        pending.pictureIsOwn -> "Your photo"
+        pending.downloaded != null -> "Photo from Open Food Facts"
+        pending.fetchingPicture -> "Getting the photo from Open Food Facts…"
+        else -> "No photo found. Take one so it's easy to spot in your lists."
+      },
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(top = 6.dp),
+    )
+    val hasDownloaded = pending.downloaded != null
+    Row(
+      Modifier.fillMaxWidth().padding(top = 6.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      when {
+        // The downloaded photo is the one: keeping it is already chosen; one's own is one tap away.
+        hasDownloaded && !pending.pictureIsOwn -> {
+          FilledTonalButton(onClick = {}) {
+            Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp))
+            Text("Use this photo", Modifier.padding(start = 6.dp))
+          }
+          OutlinedButton(onClick = photos.takePhoto) { Text("Take my own") }
+        }
+        pending.pictureIsOwn -> {
+          OutlinedButton(onClick = photos.takePhoto) { Text("Retake") }
+          if (hasDownloaded) OutlinedButton(onClick = { vm.useOwnNewItemPhoto(false) }) { Text("Use theirs") }
+        }
+        else -> {
+          Button(onClick = photos.takePhoto) {
+            Icon(Icons.Filled.CameraAlt, null, Modifier.size(18.dp))
+            Text("Take my own", Modifier.padding(start = 6.dp))
+          }
+        }
+      }
+    }
+    TextButton(onClick = photos.choosePhoto) { Text("Choose from your photos") }
   }
 }
 
-/** A barcode the app hasn't seen: name it once (filled in from the lookup), or link it to a known item. */
+/**
+ * A barcode the app hasn't seen: name it once (filled in from the lookup), then put it in stock,
+ * on the list, or just save it. The choice starts on what the scan mode suggests.
+ */
 @Composable
 private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemState) {
   val found = pending.found
@@ -242,6 +578,7 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
   var expiry by remember(pending.code) { mutableStateOf<ExpiryChoice>(ExpiryChoice.Suggested) }
   var linking by remember(pending.code) { mutableStateOf(false) }
   var filled by remember(pending.code) { mutableStateOf(false) }
+  var action by remember(pending.code) { mutableStateOf(ScanModes.newItemAction(pending.mode)) }
   LaunchedEffect(found) {
     if (found != null && !filled) {
       filled = true
@@ -280,12 +617,34 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
           )
           CategoryPicker(category, { category = it })
-          if (pending.mode == ScanMode.ADD) {
-            LocationPicker(state.locations, placeId, { locationId = it })
-            CountStepper(count, { count = it })
-            ExpiryField(expiry, suggestedExpiry(category, kind, state.today), state.today) { expiry = it }
-          } else if (pending.mode == ScanMode.LIST) {
-            CountStepper(count, { count = it })
+          Text("Then", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            val choices = listOf(NewItemAction.STOCK to "Add to stock", NewItemAction.LIST to "Put on list", NewItemAction.SAVE to "Just save")
+            choices.forEachIndexed { i, (a, label) ->
+              SegmentedButton(
+                selected = action == a, onClick = { action = a },
+                shape = SegmentedButtonDefaults.itemShape(i, choices.size),
+                icon = {},
+              ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+            }
+          }
+          when (action) {
+            NewItemAction.STOCK -> {
+              LocationPicker(state.locations, placeId, { locationId = it })
+              CountStepper(count, { count = it })
+              ExpiryField(expiry, suggestedExpiry(category, kind, state.today), state.today) { expiry = it }
+              if (pending.mode == ScanMode.PUT_AWAY) {
+                Text(
+                  "It comes off the shopping list too, if it's on it.",
+                  style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            NewItemAction.LIST -> CountStepper(count, { count = it })
+            NewItemAction.SAVE -> Text(
+              "The app will know it next time. It won't be in stock or on the list.",
+              style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
           if (state.products.isNotEmpty()) {
             TextButton(onClick = { linking = true }) { Text("It's an item I already have") }
@@ -295,10 +654,18 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
     },
     confirmButton = {
       if (!linking) {
-        TextButton(
+        Button(
           enabled = name.isNotBlank() && placeId != null,
-          onClick = { vm.saveNewItem(name.trim(), category, placeId!!, count, expiry) },
-        ) { Text(if (pending.mode == ScanMode.ADD) "Save and add" else "Save") }
+          onClick = { vm.saveNewItem(name.trim(), category, placeId!!, count, expiry, action) },
+        ) {
+          Text(
+            when (action) {
+              NewItemAction.STOCK -> if (pending.mode == ScanMode.PUT_AWAY) "Save and put away" else "Save and add"
+              NewItemAction.LIST -> "Save and list"
+              NewItemAction.SAVE -> "Save"
+            },
+          )
+        }
       }
     },
     dismissButton = {

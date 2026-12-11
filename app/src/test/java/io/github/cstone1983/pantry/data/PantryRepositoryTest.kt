@@ -305,6 +305,53 @@ class PantryRepositoryTest {
     assertNull(repo.dao.productByName("Fresh basil"))
   }
 
+  @Test fun putAwayScanAddsOneAndTakesOneOffTheList() = runBlocking {
+    val cereal = repo.createProduct("Cereal", "breakfast")
+    repo.addToList("Cereal", cereal.id, qty = 2)
+    val r1 = repo.putAwayScan(cereal.id)
+    assertEquals(1, total(cereal.id))
+    assertEquals(1, repo.dao.listItems().single().qty)
+    assertTrue(r1.message, r1.message.contains("1 still on the list"))
+
+    val r2 = repo.putAwayScan(cereal.id)
+    assertEquals(2, total(cereal.id))
+    assertTrue(repo.dao.listItems().isEmpty())
+    assertTrue(r2.message, r2.message.contains("off the list"))
+
+    // One Undo takes back both halves of the last scan.
+    repo.undo(r2.eventId)
+    assertEquals(1, total(cereal.id))
+    assertEquals(1, repo.dao.listItems().single().qty)
+    assertEquals(EventType.PUT_AWAY.name, repo.dao.event(r2.eventId!!)!!.type)
+  }
+
+  @Test fun putAwayScanMatchesListLinesByNameAndPrefersTheCart() = runBlocking {
+    repo.addToList("Oat milk")
+    val typed = repo.dao.listItems().single()
+    repo.setChecked(typed.id, true)
+    val milk = repo.createProduct("Oat milk", "dairy")
+    repo.putAwayScan(milk.id)
+    assertTrue(repo.dao.listItems().isEmpty())
+    assertEquals(fridge.id, stock(milk.id).single().locationId)
+  }
+
+  @Test fun putAwayScanOfSomethingNotListedJustStocksIt() = runBlocking {
+    val beans = repo.createProduct("Beans", "canned")
+    val r = repo.putAwayScan(beans.id, count = 3, locationId = pantry.id)
+    assertEquals(3, total(beans.id))
+    assertTrue(r.message, r.message.contains("wasn't on the list"))
+  }
+
+  @Test fun leftoverListLinesComeOffTogether() = runBlocking {
+    repo.addToList("Eggs")
+    repo.addToList("Bread")
+    val ids = repo.dao.listItems().map { it.id }
+    val r = repo.clearFromList(ids)
+    assertTrue(repo.dao.listItems().isEmpty())
+    repo.undo(r.eventId)
+    assertEquals(2, repo.dao.listItems().size)
+  }
+
   @Test fun restockAllListsEverythingShort() = runBlocking {
     val a = repo.createProduct("Flour")
     val b = repo.createProduct("Sugar")

@@ -25,6 +25,11 @@ class Settings(context: Context) {
     get() = runCatching { ScanMode.valueOf(prefs.getString("scanMode", null) ?: "USE") }.getOrDefault(ScanMode.USE)
     set(v) = prefs.edit().putString("scanMode", v.name).apply()
 
+  /** When the Scan screen was last left (0: it's open, or was never opened). */
+  var scanLeftAt: Long
+    get() = prefs.getLong("scanLeftAt", 0L)
+    set(v) = prefs.edit().putLong("scanLeftAt", v).apply()
+
   var askedNotifications: Boolean
     get() = prefs.getBoolean("askedNotifications", false)
     set(v) = prefs.edit().putBoolean("askedNotifications", v).apply()

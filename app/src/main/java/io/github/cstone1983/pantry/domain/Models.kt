@@ -10,10 +10,15 @@ enum class Level { FULL, HALF, LOW }
 enum class ScanMode(val label: String) {
   ADD("Add"),
   USE("Use up"),
+  /** After shopping: each scan goes into stock and comes off the shopping list. */
+  PUT_AWAY("Put away"),
   OPEN("Opened"),
   TOSS("Thrown out"),
   LIST("To list"),
 }
+
+/** What to do with a barcode the app hasn't seen, once it has a name. */
+enum class NewItemAction { STOCK, LIST, SAVE }
 
 enum class EventType { ADDED, USED, OPENED, TOSSED, MOVED, EDITED, DELETED, LIST_ADDED, LIST_EDITED, PUT_AWAY, UNDO, IMPORTED }
 

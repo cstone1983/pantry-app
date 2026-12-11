@@ -32,6 +32,9 @@ class MainActivity : ComponentActivity() {
 
   private fun tabFrom(intent: Intent?): Tab? = when (intent?.getStringExtra(EXTRA_TAB)) {
     "soon" -> Tab.SOON
+    "scan" -> Tab.SCAN
+    "list" -> Tab.LIST
+    "stock" -> Tab.STOCK
     else -> null
   }
 

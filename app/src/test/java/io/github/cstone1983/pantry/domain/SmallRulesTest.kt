@@ -49,10 +49,29 @@ class SmallRulesTest {
     assertTrue(d.accept("A", 2701))
   }
 
-  @Test fun scanModeTimesOutToUseUp() {
-    assertEquals(ScanMode.ADD, ScanModes.effective(ScanMode.ADD, 0, 60_000))
-    assertEquals(ScanMode.USE, ScanModes.effective(ScanMode.ADD, 0, ScanModes.TIMEOUT_MS + 1))
-    assertEquals(ScanMode.USE, ScanModes.effective(ScanMode.USE, 0, Long.MAX_VALUE))
+  @Test fun scanModeGoesBackToUseUpOnlyAfterTimeAway() {
+    // Still on the Scan screen: never changes, however long.
+    assertEquals(ScanMode.ADD, ScanModes.onReturn(ScanMode.ADD, null, Long.MAX_VALUE))
+    // Back after a short break: kept.
+    assertEquals(ScanMode.PUT_AWAY, ScanModes.onReturn(ScanMode.PUT_AWAY, 0, 10 * 60_000L))
+    assertEquals(ScanMode.ADD, ScanModes.onReturn(ScanMode.ADD, 0, ScanModes.TIMEOUT_MS))
+    // Back after more than 30 minutes away: use up.
+    assertEquals(ScanMode.USE, ScanModes.onReturn(ScanMode.ADD, 0, ScanModes.TIMEOUT_MS + 1))
+    assertEquals(ScanMode.USE, ScanModes.onReturn(ScanMode.USE, 0, Long.MAX_VALUE))
+    assertEquals(30 * 60_000L, ScanModes.TIMEOUT_MS)
+  }
+
+  @Test fun newBarcodeChoiceFollowsTheMode() {
+    assertEquals(NewItemAction.LIST, ScanModes.newItemAction(ScanMode.LIST))
+    ScanMode.entries.filter { it != ScanMode.LIST }.forEach { assertEquals(NewItemAction.STOCK, ScanModes.newItemAction(it)) }
+  }
+
+  @Test fun shortDates() {
+    assertEquals("Today", Dates.short(100, 100))
+    assertEquals("Tomorrow", Dates.short(101, 100))
+    assertEquals("Yesterday", Dates.short(99, 100))
+    assertEquals("2 days ago", Dates.short(98, 100))
+    assertEquals("In 5 days", Dates.short(105, 100))
   }
 
   @Test fun csvEscaping() {

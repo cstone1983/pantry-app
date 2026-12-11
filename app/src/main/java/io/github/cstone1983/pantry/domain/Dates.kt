@@ -29,6 +29,19 @@ object Dates {
     }
   }
 
+  /** A date as a short pill: "Today", "Tomorrow", "2 days ago", "In 5 days", or "Jan 4". */
+  fun short(epochDay: Long, today: Long): String {
+    val d = epochDay - today
+    return when {
+      d < -1 && d >= -14 -> "${-d} days ago"
+      d == -1L -> "Yesterday"
+      d == 0L -> "Today"
+      d == 1L -> "Tomorrow"
+      d in 2..6 -> "In $d days"
+      else -> formatShort(epochDay)
+    }
+  }
+
   /** Epoch day to the UTC midnight milliseconds that Material's date picker works in. */
   fun toPickerMillis(epochDay: Long): Long = epochDay * 86_400_000L
 

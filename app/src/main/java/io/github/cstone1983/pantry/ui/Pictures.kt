@@ -117,9 +117,9 @@ fun ProductPicture(
       }?.also { PictureCache.put(k, it) }
     }
   }
-  val shape = RoundedCornerShape(if (size > 80.dp) 12.dp else 8.dp)
+  val shape = RoundedCornerShape(if (size > 80.dp) 16.dp else 12.dp)
   Box(
-    modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),
+    modifier.size(size).clip(shape).background(pantryColors.thumb),
     contentAlignment = Alignment.Center,
   ) {
     val b = bitmap
@@ -142,7 +142,7 @@ fun PreviewPicture(images: ImageStore, file: File, size: Dp, modifier: Modifier 
     value = withContext(Dispatchers.IO) { images.loadBitmapFile(file, px)?.asImageBitmap() }
   }
   Box(
-    modifier.size(size).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+    modifier.size(size).clip(RoundedCornerShape(12.dp)).background(pantryColors.thumb),
     contentAlignment = Alignment.Center,
   ) {
     bitmap?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }

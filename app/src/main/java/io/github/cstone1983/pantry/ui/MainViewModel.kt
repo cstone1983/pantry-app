@@ -20,6 +20,7 @@ import io.github.cstone1983.pantry.domain.Barcodes
 import io.github.cstone1983.pantry.domain.ExpiryChoice
 import io.github.cstone1983.pantry.domain.Level
 import io.github.cstone1983.pantry.domain.LookupResult
+import io.github.cstone1983.pantry.domain.NewItemAction
 import io.github.cstone1983.pantry.domain.ScanMode
 import io.github.cstone1983.pantry.domain.ScanModes
 import java.io.File
@@ -69,10 +70,33 @@ data class NewItemState(
   val mode: ScanMode,
   val lookingUp: Boolean = true,
   val found: LookupResult? = null,
-  /** A picture waiting to be saved with the item: Open Food Facts' photo or one just taken. */
-  val picture: File? = null,
-  val pictureIsOwn: Boolean = false,
+  /** Open Food Facts' photo, once downloaded. Kept even after taking one's own, to switch back. */
+  val downloaded: File? = null,
+  /** A photo just taken or picked. */
+  val own: File? = null,
+  /** Save [own] rather than [downloaded]. */
+  val useOwn: Boolean = false,
   val fetchingPicture: Boolean = false,
+) {
+  /** The picture that will be saved with the item. */
+  val picture: File? get() = if (useOwn && own != null) own else downloaded
+  val pictureIsOwn: Boolean get() = useOwn && own != null
+}
+
+/** One scan on the Scan screen this session, newest first, with what it did. */
+data class ScanEntry(
+  val seq: Long,
+  val productId: String?,
+  val name: String,
+  val imageFile: String?,
+  val category: String?,
+  /** The mode to repeat for "One more"; null when repeating makes no sense. */
+  val mode: ScanMode?,
+  val text: String,
+  val eventId: Long?,
+  /** The item ran out and isn't on the list: offer to add it. */
+  val offerList: Boolean = false,
+  val undone: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -124,7 +148,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
   private val _scanMode = MutableStateFlow(settings.scanMode)
   val scanMode: StateFlow<ScanMode> = _scanMode.asStateFlow()
-  private var lastScanActivity = System.currentTimeMillis()
+  private var onScanScreen = false
+
+  /** A note on the Scan screen when the mode went back to "use up" by itself. */
+  private val _modeNotice = MutableStateFlow<String?>(null)
+  val modeNotice: StateFlow<String?> = _modeNotice.asStateFlow()
+
+  /** What was scanned this session, newest first. */
+  private val _scans = MutableStateFlow<List<ScanEntry>>(emptyList())
+  val scans: StateFlow<List<ScanEntry>> = _scans.asStateFlow()
+  private var scanSeq = 0L
 
   init {
     viewModelScope.launch {
@@ -187,6 +220,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   fun updateListItem(item: ListItemEntity) = viewModelScope.launch { repo.updateListItem(item) }
   fun removeFromList(itemId: String) = act { repo.removeFromList(itemId) }
   fun putAway(lines: List<PutAwayLine>) = act { repo.putAway(lines) }
+  fun clearFromList(itemIds: List<String>) = act { repo.clearFromList(itemIds) }
   fun restockAll() = act { repo.restockAll() }
 
   // ---- Places ----
@@ -199,20 +233,73 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   fun setScanMode(mode: ScanMode) {
     _scanMode.value = mode
     settings.scanMode = mode
-    lastScanActivity = System.currentTimeMillis()
+    _modeNotice.value = null
+  }
+
+  fun dismissModeNotice() {
+    _modeNotice.value = null
+  }
+
+  /**
+   * The Scan screen opened ([shown]) or was left. Coming back after a long time away puts the
+   * mode back to "use up", with a note saying so; while the screen is open the mode never changes
+   * by itself.
+   */
+  fun onScanScreen(shown: Boolean, now: Long = System.currentTimeMillis()) {
+    if (shown) {
+      if (onScanScreen) return
+      onScanScreen = true
+      val left = settings.scanLeftAt.takeIf { it > 0 }
+      val mode = ScanModes.onReturn(_scanMode.value, left, now)
+      if (mode != _scanMode.value) {
+        val was = _scanMode.value
+        _scanMode.value = mode
+        settings.scanMode = mode
+        _modeNotice.value = "Back to Use up after a while away (it was ${was.label})"
+      }
+      settings.scanLeftAt = 0
+    } else {
+      if (!onScanScreen) return
+      onScanScreen = false
+      settings.scanLeftAt = now
+    }
+  }
+
+  private fun recordScan(r: ActionResult, p: ProductEntity?, mode: ScanMode?, fallbackName: String = "") {
+    val offerList = r.ranOut && !r.addedToList && r.productId != null &&
+      state.value.list.none { it.productId == r.productId && !it.checked }
+    val entry = ScanEntry(
+      seq = ++scanSeq, productId = p?.id ?: r.productId, name = p?.name ?: fallbackName, imageFile = p?.imageFile,
+      category = p?.category, mode = mode.takeIf { r.eventId != null }, text = r.message, eventId = r.eventId,
+      offerList = offerList,
+    )
+    _scans.value = (listOf(entry) + _scans.value).take(30)
+  }
+
+  /** Does the last scan's action once more, for a second pack of the same thing. */
+  fun repeatScan(entry: ScanEntry) {
+    val id = entry.productId ?: return
+    val mode = entry.mode ?: return
+    viewModelScope.launch {
+      val p = repo.dao.product(id)?.takeIf { !it.deleted } ?: return@launch
+      actOn(p, mode)
+    }
+  }
+
+  /** Takes back one scan from the Scan screen's list. */
+  fun undoScan(entry: ScanEntry) {
+    val id = entry.eventId ?: return
+    viewModelScope.launch {
+      val r = runCatching { repo.undo(id) }.getOrElse { ActionResult("Something went wrong: ${it.message}") }
+      _scans.value = _scans.value.map { if (it.seq == entry.seq) it.copy(undone = true, text = r.message) else it }
+    }
   }
 
   /** Called for each new code the camera (or the type-in box) reads. */
   fun onScanned(raw: String) {
     val code = Barcodes.normalize(raw) ?: return
     if (_newItem.value != null) return
-    val now = System.currentTimeMillis()
-    val mode = ScanModes.effective(_scanMode.value, lastScanActivity, now)
-    if (mode != _scanMode.value) {
-      _scanMode.value = mode
-      settings.scanMode = mode
-    }
-    lastScanActivity = now
+    val mode = _scanMode.value
     viewModelScope.launch {
       val p = repo.productForBarcode(code)
       if (p != null) {
@@ -225,8 +312,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (url != null) {
           val file = images.download(url)
           val now = _newItem.value
-          if (now != null && now.code == code && !now.pictureIsOwn) {
-            _newItem.value = now.copy(picture = file ?: now.picture, fetchingPicture = false)
+          if (now != null && now.code == code) {
+            _newItem.value = now.copy(downloaded = file ?: now.downloaded, fetchingPicture = false)
           } else {
             file?.delete()
           }
@@ -240,12 +327,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
       when (mode) {
         ScanMode.ADD -> repo.addStock(p.id)
         ScanMode.USE -> repo.consume(p.id)
+        ScanMode.PUT_AWAY -> repo.putAwayScan(p.id)
         ScanMode.OPEN -> repo.open(p.id)
         ScanMode.TOSS -> repo.consume(p.id, tossed = true)
         ScanMode.LIST -> repo.addToList(p.name, p.id)
       }
     }.getOrElse { ActionResult("Something went wrong: ${it.message}") }
-    report(r)
+    recordScan(r, repo.dao.product(p.id) ?: p, mode)
   }
 
   /** A photo taken (or picked) in the new-barcode dialog, used instead of Open Food Facts' one. */
@@ -263,9 +351,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         file.delete()
         return@launch
       }
-      if (now.picture != file) now.picture?.delete()
-      _newItem.value = now.copy(picture = file, pictureIsOwn = true, fetchingPicture = false)
+      if (now.own != file) now.own?.delete()
+      _newItem.value = now.copy(own = file, useOwn = true)
     }
+  }
+
+  /** In the new-barcode window: keep Open Food Facts' photo ([own] false) or the one just taken. */
+  fun useOwnNewItemPhoto(own: Boolean) {
+    val now = _newItem.value ?: return
+    _newItem.value = now.copy(useOwn = own && now.own != null)
   }
 
   /**
@@ -275,6 +369,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   private suspend fun attachPicture(p: ProductEntity, pending: NewItemState) {
     val url = pending.found?.imageUrl
     val file = pending.picture
+    // The photo not chosen isn't needed.
+    listOfNotNull(pending.downloaded, pending.own).filter { it != file }.forEach { it.delete() }
     val hasOwn = p.imageFile != null && images.exists(p.imageFile)
     if ((hasOwn || p.imageSource == IMAGE_NONE) && !pending.pictureIsOwn) {
       file?.delete()
@@ -295,20 +391,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
   }
 
-  /** Names a new barcode and then does what the scan mode says. */
-  fun saveNewItem(name: String, category: String, locationId: String, count: Int, expiry: ExpiryChoice) {
+  /**
+   * Names a new barcode, then puts it in stock, on the list, or nowhere yet, as picked. In "put
+   * away" mode, going into stock also takes it off the list.
+   */
+  fun saveNewItem(
+    name: String,
+    category: String,
+    locationId: String,
+    count: Int,
+    expiry: ExpiryChoice,
+    action: NewItemAction = ScanModes.newItemAction(_newItem.value?.mode ?: ScanMode.ADD),
+  ) {
     val pending = _newItem.value ?: return
     _newItem.value = null
     viewModelScope.launch {
-      val found = pending.found
-      val p = repo.createProduct(name, category, brand = found?.brand, size = found?.size, barcode = pending.code)
-      runCatching { attachPicture(p, pending) }
-      val r = when (pending.mode) {
-        ScanMode.ADD -> repo.addStock(p.id, locationId, count, expiry)
-        ScanMode.LIST -> repo.addToList(p.name, p.id, count)
-        else -> ActionResult("Saved ${p.name}. It isn't in stock yet.", productId = p.id, ranOut = true)
+      val r = runCatching {
+        val found = pending.found
+        val p = repo.createProduct(name, category, brand = found?.brand, size = found?.size, barcode = pending.code)
+        runCatching { attachPicture(p, pending) }
+        val (result, mode) = when (action) {
+          NewItemAction.STOCK ->
+            if (pending.mode == ScanMode.PUT_AWAY) repo.putAwayScan(p.id, count, locationId, expiry) to ScanMode.PUT_AWAY
+            else repo.addStock(p.id, locationId, count, expiry) to ScanMode.ADD
+          NewItemAction.LIST -> repo.addToList(p.name, p.id, count) to ScanMode.LIST
+          NewItemAction.SAVE -> ActionResult("Saved ${p.name}. It isn't in stock or on the list.", productId = p.id) to null
+        }
+        recordScan(result, repo.dao.product(p.id) ?: p, mode)
       }
-      report(r)
+      r.exceptionOrNull()?.let { say("Couldn't save it: ${it.message}") }
     }
   }
 
@@ -320,7 +431,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
       repo.attachBarcode(pending.code, productId)
       val p = repo.dao.product(productId) ?: return@launch
       // Only fill a gap: an item that has a picture keeps it.
-      if (p.imageFile == null && p.imageSource != IMAGE_NONE) runCatching { attachPicture(p, pending) } else pending.picture?.delete()
+      if (p.imageFile == null && p.imageSource != IMAGE_NONE) {
+        runCatching { attachPicture(p, pending) }
+      } else {
+        pending.downloaded?.delete()
+        pending.own?.delete()
+      }
       actOn(p, pending.mode)
     }
   }
@@ -328,7 +444,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   fun dismissNewItem() {
     val pending = _newItem.value
     _newItem.value = null
-    pending?.picture?.delete()
+    pending?.downloaded?.delete()
+    pending?.own?.delete()
     viewModelScope.launch { images.clearCaptures() }
   }
 

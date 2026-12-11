@@ -2,7 +2,10 @@
 
 package io.github.cstone1983.pantry.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -259,5 +262,92 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
   Text(
     text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
     modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+  )
+}
+
+// ---- The "Tidy" building blocks ----
+
+/** A screen's big title, a line under it, and its buttons on the right. */
+@Composable
+fun ScreenHeader(title: String, subtitle: String?, modifier: Modifier = Modifier, actions: @Composable () -> Unit = {}) {
+  Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+      Text(title, style = MaterialTheme.typography.headlineMedium)
+      if (!subtitle.isNullOrBlank()) {
+        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
+    actions()
+  }
+}
+
+/** A small caps label over a group, with its count. */
+@Composable
+fun GroupLabel(text: String, count: Int? = null, modifier: Modifier = Modifier) {
+  Row(modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 6.dp)) {
+    Text(
+      text.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.weight(1f),
+    )
+    if (count != null) Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  }
+}
+
+/** A rounded card holding rows, with thin lines between them. */
+@Composable
+fun GroupCard(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+  androidx.compose.material3.Surface(
+    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    shape = MaterialTheme.shapes.large,
+    color = pantryColors.card,
+    border = androidx.compose.foundation.BorderStroke(1.dp, pantryColors.line),
+  ) { Column(content = content) }
+}
+
+/** The thin line between rows in a [GroupCard]. */
+@Composable
+fun RowDivider() = androidx.compose.material3.HorizontalDivider(
+  color = pantryColors.line, modifier = Modifier.padding(start = 72.dp),
+)
+
+/** A date or level as a small coloured pill: red when past, amber when soon. */
+@Composable
+fun DatePill(text: String, bad: Boolean) {
+  val c = pantryColors
+  Text(
+    text,
+    style = MaterialTheme.typography.labelMedium,
+    color = if (bad) c.bad else c.warn,
+    modifier = Modifier
+      .padding(start = 6.dp)
+      .background(if (bad) c.badBg else c.warnBg, RoundedCornerShape(10.dp))
+      .padding(horizontal = 8.dp, vertical = 3.dp),
+  )
+}
+
+/** A rounded choice chip, optionally with an icon. */
+@Composable
+fun PillChip(
+  selected: Boolean,
+  onClick: () -> Unit,
+  label: String,
+  icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+  modifier: Modifier = Modifier,
+) {
+  FilterChip(
+    selected = selected,
+    onClick = onClick,
+    label = { Text(label) },
+    leadingIcon = icon?.let { { Icon(it, null, Modifier.padding(start = 2.dp)) } },
+    shape = RoundedCornerShape(20.dp),
+    modifier = modifier.height(40.dp),
+    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+      selectedContainerColor = pantryColors.scanAccent,
+      selectedLabelColor = pantryColors.onScanAccent,
+      selectedLeadingIconColor = pantryColors.onScanAccent,
+    ),
+    border = androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+      enabled = true, selected = selected, borderColor = pantryColors.line,
+    ),
   )
 }

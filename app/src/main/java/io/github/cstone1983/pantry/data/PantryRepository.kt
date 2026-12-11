@@ -466,6 +466,51 @@ class PantryRepository(val db: PantryDatabase, private val clock: Clock = Clock.
     ActionResult("Put away $stocked into stock", id)
   }
 
+  /**
+   * One scan while putting the shopping away: one into stock at its usual place and date, and one
+   * off its line on the list (the line goes when it reaches zero). Something that wasn't on the
+   * list just goes into stock. One Undo takes back both.
+   */
+  suspend fun putAwayScan(productId: String, count: Int = 1, locationId: String? = null, expiry: ExpiryChoice = ExpiryChoice.Suggested): ActionResult =
+    db.withTransaction {
+      val p = dao.product(productId)?.takeIf { !it.deleted } ?: return@withTransaction ActionResult("Item not found")
+      val n = count.coerceAtLeast(1)
+      val undo = UndoRecord()
+      val (loc, expiresOn) = addStockInner(p, locationId, n, expiry, undo, rememberPlace = locationId != null)
+      // Ticked lines (already in the cart) first, then open ones; matched by item, else by name.
+      val line = dao.listItems()
+        .filter { it.productId == p.id || (it.productId == null && it.name.equals(p.name, true)) }
+        .sortedBy { if (it.checked) 0 else 1 }
+        .firstOrNull()
+      val listNote = if (line == null) {
+        "wasn't on the list"
+      } else {
+        undo.before(line)
+        val left = line.qty - n
+        dao.upsertListItem(line.copy(qty = left.coerceAtLeast(1), deleted = left <= 0, updatedAt = now()))
+        if (left <= 0) "off the list" else "$left still on the list"
+      }
+      val id = event(EventType.PUT_AWAY, "Put away $n × ${p.name} in ${loc.name}", p.id, undo)
+      val date = expiresOn?.let { " · " + Dates.relative(it, today()) } ?: ""
+      ActionResult("Put ${p.name} in ${loc.name}$date · $listNote", id, p.id)
+    }
+
+  /** Takes several lines off the list at once, with one Undo (what's left after shopping). */
+  suspend fun clearFromList(itemIds: List<String>): ActionResult = db.withTransaction {
+    val undo = UndoRecord()
+    var n = 0
+    for (itemId in itemIds) {
+      val i = dao.listItem(itemId)?.takeIf { !it.deleted } ?: continue
+      undo.before(i)
+      dao.upsertListItem(i.copy(deleted = true, updatedAt = now()))
+      n++
+    }
+    if (n == 0) return@withTransaction ActionResult("Nothing to take off")
+    val what = "$n item${if (n == 1) "" else "s"}"
+    val id = event(EventType.LIST_EDITED, "Took $what off the list", null, undo)
+    ActionResult("Took $what off the list", id)
+  }
+
   /** Puts every item that is below its minimum (or a staple that ran out) on the list. */
   suspend fun restockAll(): ActionResult = db.withTransaction {
     val undo = UndoRecord()

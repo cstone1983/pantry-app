@@ -7,7 +7,17 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -23,15 +33,19 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +55,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 enum class Tab(val title: String, val icon: ImageVector) {
@@ -104,62 +120,124 @@ fun PantryRoot(vm: MainViewModel, startTab: Tab?, onStartTabUsed: () -> Unit) {
   BackHandler(enabled = overlay != null) { overlay = null }
   BackHandler(enabled = overlay == null && tab != Tab.STOCK) { tab = Tab.STOCK }
 
+  // The open Fold (and tablets): tabs move to a rail down the side, and screens can sit side by side.
+  val wide = LocalConfiguration.current.screenWidthDp >= WIDE_DP
+  val badge: (Tab) -> Int = { t ->
+    when (t) {
+      Tab.SOON -> state.batches.count { (it.batch.expiresOn ?: Long.MAX_VALUE) <= state.today + vm.settings.leadDays }
+      Tab.LIST -> state.list.count { !it.checked }
+      else -> 0
+    }
+  }
+
   val current = overlay
-  Scaffold(
-    snackbarHost = { SnackbarHost(snackbar) },
-    topBar = { if (current == null) MainTopBar(tab) { overlay = it } },
-    bottomBar = {
-      if (current == null) {
-        NavigationBar {
-          Tab.entries.forEach { t ->
-            NavigationBarItem(
-              selected = tab == t,
-              onClick = { tab = t },
-              label = { Text(t.title) },
-              icon = {
-                val badge = when (t) {
-                  Tab.SOON -> state.batches.count { (it.batch.expiresOn ?: Long.MAX_VALUE) <= state.today + vm.settings.leadDays }
-                  Tab.LIST -> state.list.count { !it.checked }
-                  else -> 0
-                }
-                if (badge > 0) BadgedBox(badge = { Badge { Text("$badge") } }) { Icon(t.icon, null) } else Icon(t.icon, null)
-              },
-            )
-          }
+  Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    if (wide && current == null) {
+      NavigationRail(
+        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)),
+      ) {
+        Spacer(Modifier.height(12.dp))
+        Tab.entries.forEach { t ->
+          NavigationRailItem(
+            selected = tab == t,
+            onClick = { tab = t },
+            label = { Text(t.title) },
+            icon = { TabIcon(t, badge(t)) },
+            colors = NavigationRailItemDefaults.colors(indicatorColor = pantryColors.selected),
+          )
         }
       }
-    },
-  ) { padding ->
-    Box(Modifier.fillMaxSize().padding(padding)) {
-      when (current) {
-        is Overlay.Product -> ProductScreen(vm, state, current.id) { overlay = null }
-        Overlay.PutAway -> PutAwayScreen(vm, state) { overlay = null }
-        Overlay.History -> HistoryScreen(vm, state) { overlay = null }
-        Overlay.Places -> PlacesScreen(vm, state) { overlay = null }
-        Overlay.Settings -> SettingsScreen(vm) { overlay = null }
-        null -> when (tab) {
-          Tab.STOCK -> StockScreen(vm, state) { overlay = Overlay.Product(it) }
-          Tab.SOON -> SoonScreen(vm, state) { overlay = Overlay.Product(it) }
-          Tab.LIST -> ListScreen(vm, state, onPutAway = { overlay = Overlay.PutAway })
-          Tab.SCAN -> ScanScreen(vm, state)
+    }
+    Scaffold(
+      modifier = Modifier.weight(1f),
+      snackbarHost = { SnackbarHost(snackbar) },
+      bottomBar = {
+        if (current == null && !wide) {
+          NavigationBar(containerColor = pantryColors.card, tonalElevation = 0.dp) {
+            Tab.entries.forEach { t ->
+              NavigationBarItem(
+                selected = tab == t,
+                onClick = { tab = t },
+                label = { Text(t.title) },
+                icon = { TabIcon(t, badge(t)) },
+                colors = NavigationBarItemDefaults.colors(indicatorColor = pantryColors.selected),
+              )
+            }
+          }
+        }
+      },
+    ) { padding ->
+      Column(Modifier.fillMaxSize().padding(padding)) {
+        if (current == null) MainHeader(tab, state, vm) { overlay = it }
+        Box(Modifier.fillMaxSize()) {
+          when (current) {
+            is Overlay.Product -> ProductScreen(vm, state, current.id) { overlay = null }
+            Overlay.PutAway -> PutAwayScreen(vm, state) { overlay = null }
+            Overlay.History -> HistoryScreen(vm, state) { overlay = null }
+            Overlay.Places -> PlacesScreen(vm, state) { overlay = null }
+            Overlay.Settings -> SettingsScreen(vm) { overlay = null }
+            null -> when (tab) {
+              Tab.STOCK -> StockScreen(vm, state) { overlay = Overlay.Product(it) }
+              Tab.SOON -> SoonScreen(vm, state) { overlay = Overlay.Product(it) }
+              Tab.LIST -> ListScreen(vm, state, onPutAway = { overlay = Overlay.PutAway })
+              Tab.SCAN -> ScanScreen(vm, state)
+            }
+          }
         }
       }
     }
   }
 }
 
+/** Screens at least this wide get the side rail and two-pane layouts. */
+const val WIDE_DP = 600
+
 @Composable
-private fun MainTopBar(tab: Tab, open: (Overlay) -> Unit) {
+private fun TabIcon(t: Tab, badge: Int) {
+  if (badge > 0) {
+    BadgedBox(badge = { Badge(containerColor = pantryColors.bad, contentColor = MaterialTheme.colorScheme.background) { Text("$badge") } }) {
+      Icon(t.icon, null)
+    }
+  } else {
+    Icon(t.icon, null)
+  }
+}
+
+/** Each tab's big title, with a line saying where things stand, and the menu. */
+@Composable
+private fun MainHeader(tab: Tab, state: UiState, vm: MainViewModel, open: (Overlay) -> Unit) {
+  val lead = vm.settings.leadDays
+  fun plural(n: Int, one: String, many: String = one + "s") = "$n ${if (n == 1) one else many}"
+  val subtitle = when (tab) {
+    Tab.STOCK -> {
+      val items = state.stock.count { it.total > 0 }
+      val soon = state.batches.count { (it.batch.expiresOn ?: Long.MAX_VALUE) <= state.today + lead }
+      if (!state.loaded) null else plural(items, "item") + if (soon > 0) " · $soon to use soon" else ""
+    }
+    Tab.SOON -> {
+      val past = state.batches.count { (it.batch.expiresOn ?: Long.MAX_VALUE) < state.today }
+      if (past > 0) "$past past the date" else "Nothing past its date"
+    }
+    Tab.LIST -> {
+      val toGet = state.list.count { !it.checked }
+      val cart = state.list.count { it.checked }
+      "$toGet to get" + if (cart > 0) " · $cart in the cart" else ""
+    }
+    Tab.SCAN -> "Point at a barcode"
+  }
+  ScreenHeader(if (tab == Tab.LIST) "Shopping list" else tab.title, subtitle) { MoreMenu(open) }
+}
+
+@Composable
+private fun MoreMenu(open: (Overlay) -> Unit) {
   var menu by remember { mutableStateOf(false) }
-  TopAppBar(
-    title = { Text(if (tab == Tab.STOCK) "Pantry" else tab.title) },
-    actions = {
-      IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-      DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-        DropdownMenuItem(text = { Text("Activity history") }, onClick = { menu = false; open(Overlay.History) })
-        DropdownMenuItem(text = { Text("Places") }, onClick = { menu = false; open(Overlay.Places) })
-        DropdownMenuItem(text = { Text("Settings and backup") }, onClick = { menu = false; open(Overlay.Settings) })
-      }
-    },
-  )
+  Box {
+    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+      DropdownMenuItem(text = { Text("Activity history") }, onClick = { menu = false; open(Overlay.History) })
+      DropdownMenuItem(text = { Text("Places") }, onClick = { menu = false; open(Overlay.Places) })
+      DropdownMenuItem(text = { Text("Settings and backup") }, onClick = { menu = false; open(Overlay.Settings) })
+    }
+  }
 }

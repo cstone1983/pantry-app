@@ -2,7 +2,11 @@
 
 package io.github.cstone1983.pantry.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,12 +27,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,12 +70,18 @@ fun ListScreen(vm: MainViewModel, state: UiState, onPutAway: () -> Unit) {
     }
   }
 
+  Box(Modifier.fillMaxSize()) {
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       OutlinedTextField(
         value = text, onValueChange = { text = it }, singleLine = true, placeholder = { Text("Add to the list") },
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { add() }),
+        shape = RoundedCornerShape(24.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+          unfocusedContainerColor = pantryColors.card, focusedContainerColor = pantryColors.card,
+          unfocusedBorderColor = pantryColors.line,
+        ),
         modifier = Modifier.weight(1f),
       )
       IconButton(onClick = { add() }) { Icon(Icons.Filled.Add, "Add") }
@@ -89,9 +99,8 @@ fun ListScreen(vm: MainViewModel, state: UiState, onPutAway: () -> Unit) {
         }
       }
     }
-    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      OutlinedButton(onClick = { vm.restockAll() }) { Text("Add low items") }
-      if (inCart.isNotEmpty()) Button(onClick = onPutAway) { Text("Put away ${inCart.size}") }
+    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedButton(onClick = { vm.restockAll() }, border = BorderStroke(1.dp, pantryColors.line)) { Text("Add low items") }
     }
     if (state.loaded && state.list.isEmpty()) {
       Text(
@@ -101,14 +110,36 @@ fun ListScreen(vm: MainViewModel, state: UiState, onPutAway: () -> Unit) {
     }
     LazyColumn(Modifier.fillMaxSize()) {
       open.groupBy { it.category }.toSortedMap(compareBy { Categories.get(it).aisle }).forEach { (cat, items) ->
-        item(key = "cat-$cat") { SectionTitle(Categories.get(cat).label) }
-        items(items, key = { it.id }) { ListRow(vm, state, it) { editing = it } }
+        item(key = "cat-$cat") { GroupLabel(Categories.get(cat).label, items.size) }
+        item(key = "card-$cat") {
+          GroupCard {
+            items.forEachIndexed { i, it ->
+              if (i > 0) RowDivider()
+              ListRow(vm, state, it) { editing = it }
+            }
+          }
+        }
       }
       if (inCart.isNotEmpty()) {
-        item(key = "cart") { SectionTitle("In the cart (${inCart.size})") }
-        items(inCart, key = { it.id }) { ListRow(vm, state, it) { editing = it } }
+        item(key = "cart") { GroupLabel("In the cart", inCart.size) }
+        item(key = "card-cart") {
+          GroupCard {
+            inCart.forEachIndexed { i, it ->
+              if (i > 0) RowDivider()
+              ListRow(vm, state, it) { editing = it }
+            }
+          }
+        }
       }
-      item { Spacer(Modifier.padding(32.dp)) }
+      item { Spacer(Modifier.padding(if (inCart.isNotEmpty()) 56.dp else 32.dp)) }
+    }
+  }
+    if (inCart.isNotEmpty()) {
+      Button(
+        onClick = onPutAway,
+        shape = RoundedCornerShape(26.dp),
+        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp).height(52.dp),
+      ) { Text("Put away ${inCart.size} item${if (inCart.size == 1) "" else "s"}", style = MaterialTheme.typography.titleMedium) }
     }
   }
 
@@ -117,20 +148,23 @@ fun ListScreen(vm: MainViewModel, state: UiState, onPutAway: () -> Unit) {
 
 @Composable
 private fun ListRow(vm: MainViewModel, state: UiState, item: ListItemEntity, onEdit: () -> Unit) {
-  Row(Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+  Row(Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     Checkbox(checked = item.checked, onCheckedChange = { vm.setChecked(item.id, it) })
     val product = state.product(item.productId)
     ProductPicture(vm.images, product?.imageFile, product?.category ?: item.category, 40.dp)
     Column(Modifier.weight(1f).padding(start = 12.dp)) {
       Text(
         (if (item.qty > 1) "${item.qty} × " else "") + item.name,
+        style = MaterialTheme.typography.titleMedium,
+        color = if (item.checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
         textDecoration = if (item.checked) TextDecoration.LineThrough else null,
       )
       if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    IconButton(onClick = { vm.removeFromList(item.id) }) { Icon(Icons.Filled.Delete, "Remove") }
+    IconButton(onClick = { vm.removeFromList(item.id) }) {
+      Icon(Icons.Filled.Delete, "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
   }
-  HorizontalDivider()
 }
 
 @Composable

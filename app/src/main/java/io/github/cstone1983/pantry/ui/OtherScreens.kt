@@ -210,7 +210,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
       Text(
         "Product names, categories and photos come from Open Food Facts (openfoodfacts.org), made by its " +
           "contributors. The data is shared under the Open Database License and the photos under " +
-          "Creative Commons Attribution-ShareAlike (CC BY-SA). Items it doesn't know may be named from UPCitemdb.",
+          "Creative Commons Attribution-ShareAlike (CC BY-SA). Items it doesn't know may be named from UPCitemdb. " +
+          "The Figtree font is by Erik Kennedy, under the SIL Open Font License.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
