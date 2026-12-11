@@ -1,0 +1,65 @@
+name: Build check
+
+# Checks that the app still builds the way cstone1983/app-builder builds it: the "release" build
+# type, unsigned, with no keystore. It publishes nothing. Installable APKs come from app-builder's
+# releases, which the phone installs through Obtainium.
+
+on:
+  push:
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests and an unsigned release build (no keystore)
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Check the APK
+        run: |
+          mapfile -t apks < <(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | sort)
+          [ "${#apks[@]}" = 1 ] || { echo "expected one release APK, found: ${apks[*]:-none}"; exit 1; }
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          badge=$("$bt/aapt2" dump badging "${apks[0]}" | head -1)
+          echo "$badge"
+          pkg=$(sed -nE "s/.*name='([^']+)'.*/\1/p" <<<"$badge")
+          code=$(sed -nE "s/.*versionCode='([^']+)'.*/\1/p" <<<"$badge")
+          name=$(sed -nE "s/.*versionName='([^']+)'.*/\1/p" <<<"$badge")
+          [ "$pkg" = io.github.cstone1983.pantry ] || { echo "package is '$pkg'"; exit 1; }
+          # app-builder appends its run number to versionName and uses 1000 + run as versionCode.
+          [[ "$name" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "versionName '$name' is not plain dotted numbers"; exit 1; }
+          [ "$code" -lt 1000 ] || { echo "versionCode $code must stay below 1000"; exit 1; }
+          if "$bt/aapt2" dump xmltree --file AndroidManifest.xml "${apks[0]}" | grep -q 'android:debuggable.*=true'; then
+            echo "the release build is debuggable"; exit 1
+          fi
+          echo "### pantry $name (versionCode $code), unsigned release build OK" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the test reports and database schema
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            app/build/reports/
+            app/build/test-results/
+            app/schemas/
+          if-no-files-found: ignore

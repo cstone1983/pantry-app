@@ -1,0 +1,31 @@
+package io.github.cstone1983.pantry
+
+import android.content.Context
+import io.github.cstone1983.pantry.domain.ScanMode
+
+/** Small preferences kept on the phone. */
+class Settings(context: Context) {
+  private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+  var remindersOn: Boolean
+    get() = prefs.getBoolean("remindersOn", true)
+    set(v) = prefs.edit().putBoolean("remindersOn", v).apply()
+
+  /** Days ahead that count as "use soon". */
+  var leadDays: Int
+    get() = prefs.getInt("leadDays", 3)
+    set(v) = prefs.edit().putInt("leadDays", v.coerceIn(0, 30)).apply()
+
+  /** Hour of the day for the one grouped reminder. */
+  var reminderHour: Int
+    get() = prefs.getInt("reminderHour", 9)
+    set(v) = prefs.edit().putInt("reminderHour", v.coerceIn(0, 23)).apply()
+
+  var scanMode: ScanMode
+    get() = runCatching { ScanMode.valueOf(prefs.getString("scanMode", null) ?: "USE") }.getOrDefault(ScanMode.USE)
+    set(v) = prefs.edit().putString("scanMode", v.name).apply()
+
+  var askedNotifications: Boolean
+    get() = prefs.getBoolean("askedNotifications", false)
+    set(v) = prefs.edit().putBoolean("askedNotifications", v).apply()
+}
