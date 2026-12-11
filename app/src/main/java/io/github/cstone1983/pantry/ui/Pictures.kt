@@ -110,12 +110,11 @@ fun ProductPicture(
   val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
   val key = imageFile?.let { "$it@$px" }
   val bitmap by produceState(initialValue = key?.let { PictureCache.get(it) }, key) {
-    value = if (key == null || imageFile == null) {
-      null
-    } else {
-      PictureCache.get(key) ?: withContext(Dispatchers.IO) {
-        images.loadBitmap(imageFile, px)?.asImageBitmap()
-      }?.also { PictureCache.put(key, it) }
+    value = imageFile?.let { file ->
+      val k = "$file@$px"
+      PictureCache.get(k) ?: withContext(Dispatchers.IO) {
+        images.loadBitmap(file, px)?.asImageBitmap()
+      }?.also { PictureCache.put(k, it) }
     }
   }
   val shape = RoundedCornerShape(if (size > 80.dp) 12.dp else 8.dp)
