@@ -73,6 +73,8 @@ dependencies {
   testImplementation("androidx.test:core:1.6.1")
   testImplementation("androidx.test.ext:junit:1.3.0")
   testImplementation("junit:junit:4.13.2")
+  // The real org.json, since plain unit tests only get the empty Android stub.
+  testImplementation("org.json:json:20240303")
   testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
   testImplementation("org.robolectric:robolectric:4.16.1")
   testImplementation("androidx.room:room-testing:2.7.0")
