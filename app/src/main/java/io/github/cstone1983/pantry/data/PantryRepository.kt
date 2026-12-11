@@ -27,6 +27,9 @@ data class ActionResult(
   val addedToList: Boolean = false,
 )
 
+/** A picture to fetch: from its known address, or by looking up one of its barcodes. */
+data class PictureJob(val productId: String, val url: String?, val codes: List<String>)
+
 /** One line of the review step after shopping: where a bought item goes and how many. */
 data class PutAwayLine(
   val listItemId: String,
@@ -114,7 +117,13 @@ class PantryRepository(val db: PantryDatabase, private val clock: Clock = Clock.
   suspend fun updateProduct(p: ProductEntity): ActionResult = db.withTransaction {
     val before = dao.product(p.id) ?: return@withTransaction ActionResult("Item not found")
     val undo = UndoRecord().apply { before(before) }
-    dao.upsertProduct(p.copy(name = p.name.trim().ifEmpty { before.name }, updatedAt = now()))
+    // Pictures change only through setImage, so an edit made on an older copy can't undo one.
+    dao.upsertProduct(
+      p.copy(
+        name = p.name.trim().ifEmpty { before.name }, updatedAt = now(),
+        imageFile = before.imageFile, imageSource = before.imageSource, imageUrl = before.imageUrl,
+      ),
+    )
     val listed = restockProduct(p.id, undo)
     val id = event(EventType.EDITED, "Edited ${p.name}", p.id, undo)
     ActionResult("Saved ${p.name}", id, p.id, addedToList = listed)
@@ -128,6 +137,40 @@ class PantryRepository(val db: PantryDatabase, private val clock: Clock = Clock.
     dao.upsertProduct(p.copy(deleted = true, updatedAt = now()))
     val id = event(EventType.DELETED, "Deleted ${p.name}", productId, undo)
     ActionResult("Deleted ${p.name}", id, productId)
+  }
+
+  // ---- Pictures ----
+
+  /**
+   * Sets or clears an item's picture. [imageUrl] null keeps the address it had. Pictures are not
+   * part of undo (the file is replaced on disk), so this makes no history entry. Returns the file
+   * it replaced, for the caller to delete.
+   */
+  suspend fun setImage(productId: String, imageFile: String?, imageSource: String?, imageUrl: String? = null): String? =
+    db.withTransaction {
+      val p = dao.product(productId) ?: return@withTransaction null
+      dao.upsertProduct(p.copy(imageFile = imageFile, imageSource = imageSource, imageUrl = imageUrl ?: p.imageUrl, updatedAt = now()))
+      p.imageFile?.takeIf { it != imageFile }
+    }
+
+  /**
+   * Items that should get a picture from Open Food Facts: scanned items that never had one, and
+   * Open Food Facts pictures whose file is gone (a restored backup, a new phone). Skips items
+   * with their own photo and items whose picture was taken off by hand.
+   */
+  suspend fun picturesToFetch(fileExists: (String) -> Boolean): List<PictureJob> {
+    val codes = dao.allBarcodes().filter { !it.deleted }.groupBy({ it.productId }, { it.code })
+    return dao.products().mapNotNull { p ->
+      val file = p.imageFile
+      when {
+        file != null && fileExists(file) -> null
+        p.imageSource == IMAGE_NONE -> null
+        file != null && p.imageSource == IMAGE_OWN -> null
+        p.imageUrl != null -> PictureJob(p.id, p.imageUrl, emptyList())
+        codes[p.id].isNullOrEmpty() -> null
+        else -> PictureJob(p.id, null, codes.getValue(p.id))
+      }
+    }
   }
 
   // ---- Stock ----
@@ -456,7 +499,12 @@ class PantryRepository(val db: PantryDatabase, private val clock: Clock = Clock.
       ?.takeIf { !it.undone && it.undo != null }
       ?: return@withTransaction ActionResult("Nothing to undo")
     val parsed = UndoRecord.parse(e.undo!!)
-    parsed.products.forEach { dao.upsertProduct(it.copy(updatedAt = now())) }
+    parsed.products.forEach { old ->
+      // Keep the picture it has now: the old one's file may be deleted already.
+      val cur = dao.product(old.id)
+      val restored = if (cur == null) old else old.copy(imageFile = cur.imageFile, imageSource = cur.imageSource, imageUrl = cur.imageUrl)
+      dao.upsertProduct(restored.copy(updatedAt = now()))
+    }
     parsed.batches.forEach { dao.upsertBatch(it.copy(updatedAt = now())) }
     parsed.listItems.forEach { dao.upsertListItem(it.copy(updatedAt = now())) }
     dao.updateEvent(e.copy(undone = true))

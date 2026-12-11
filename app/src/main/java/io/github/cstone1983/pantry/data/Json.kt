@@ -27,6 +27,7 @@ object Json {
     .put("category", p.category).put("notes", p.notes).put("minQty", p.minQty).put("staple", p.staple)
     .put("neverExpires", p.neverExpires).putNullable("shelfLifeDays", p.shelfLifeDays)
     .putNullable("defaultLocationId", p.defaultLocationId).put("updatedAt", p.updatedAt).put("deleted", p.deleted)
+    .putNullable("imageFile", p.imageFile).putNullable("imageSource", p.imageSource).putNullable("imageUrl", p.imageUrl)
 
   fun productFrom(o: JSONObject) = ProductEntity(
     id = o.getString("id"), name = o.getString("name"), brand = o.optStringOrNull("brand"),
@@ -34,6 +35,8 @@ object Json {
     minQty = o.optInt("minQty"), staple = o.optBoolean("staple"), neverExpires = o.optBoolean("neverExpires"),
     shelfLifeDays = o.optIntOrNull("shelfLifeDays"), defaultLocationId = o.optStringOrNull("defaultLocationId"),
     updatedAt = o.optLong("updatedAt"), deleted = o.optBoolean("deleted"),
+    imageFile = o.optStringOrNull("imageFile"), imageSource = o.optStringOrNull("imageSource"),
+    imageUrl = o.optStringOrNull("imageUrl"),
   )
 
   fun barcode(b: BarcodeEntity): JSONObject = JSONObject()

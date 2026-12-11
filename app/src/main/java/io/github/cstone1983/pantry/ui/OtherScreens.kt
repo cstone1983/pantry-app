@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cstone1983.pantry.data.LocationEntity
 import io.github.cstone1983.pantry.domain.LocationKind
 import io.github.cstone1983.pantry.work.ExpiryWorker
@@ -155,6 +156,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
   var lead by remember { mutableStateOf(s.leadDays) }
   var hour by remember { mutableStateOf(s.reminderHour) }
   var confirmRestore by remember { mutableStateOf<Uri?>(null) }
+  val bulkPictures by vm.bulkPictures.collectAsStateWithLifecycle()
 
   val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
     if (uri != null) scope.launch {
@@ -193,6 +195,24 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         OutlinedButton(onClick = { pickBackup.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }) { Text("Restore") }
       }
       OutlinedButton(onClick = { saveCsv.launch("pantry-stock-${LocalDate.now()}.csv") }) { Text("Export stock as a spreadsheet") }
+
+      Text("Pictures", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+      Text(
+        "New scans get a photo from Open Food Facts when it has one. This fetches photos for items scanned " +
+          "before, and again after restoring a backup. Your own photos are kept on this phone only.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      OutlinedButton(enabled = bulkPictures == null, onClick = { vm.fetchMissingPictures() }) {
+        Text(bulkPictures ?: "Get missing pictures")
+      }
+
+      Text("About", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+      Text(
+        "Product names, categories and photos come from Open Food Facts (openfoodfacts.org), made by its " +
+          "contributors. The data is shared under the Open Database License and the photos under " +
+          "Creative Commons Attribution-ShareAlike (CC BY-SA). Items it doesn't know may be named from UPCitemdb.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 

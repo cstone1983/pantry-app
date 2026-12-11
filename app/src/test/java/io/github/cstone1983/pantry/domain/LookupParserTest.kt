@@ -1,7 +1,9 @@
 package io.github.cstone1983.pantry.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LookupParserTest {
@@ -55,5 +57,64 @@ class LookupParserTest {
     assertEquals("meat", LookupParser.guessCategory("Ground Beef 80/20"))
     assertEquals("household", LookupParser.guessCategory("Paper Towels 6 pack"))
     assertEquals("other", LookupParser.guessCategory("Mystery thing"))
+  }
+
+  @Test fun openFoodFactsFrontPhoto() {
+    val body = """{"status":1,"product":{"product_name":"Cheerios",
+      "image_front_url":"https://images.openfoodfacts.org/images/products/001/600/027/5287/front_en.98.400.jpg",
+      "image_front_small_url":"https://images.openfoodfacts.org/images/products/001/600/027/5287/front_en.98.200.jpg"}}"""
+    assertEquals(
+      "https://images.openfoodfacts.org/images/products/001/600/027/5287/front_en.98.400.jpg",
+      LookupParser.parseOpenFoodFacts(body)!!.imageUrl,
+    )
+  }
+
+  @Test fun openFoodFactsPhotoFromSelectedImagesInAnyLanguage() {
+    val body = """{"status":1,"product":{"product_name":"Lait",
+      "selected_images":{"front":{"display":{"fr":"https://images.openfoodfacts.org/images/products/327/front_fr.5.400.jpg"}}}}}"""
+    assertEquals(
+      "https://images.openfoodfacts.org/images/products/327/front_fr.5.400.jpg",
+      LookupParser.parseOpenFoodFacts(body)!!.imageUrl,
+    )
+    val english = """{"status":1,"product":{"product_name":"Milk",
+      "selected_images":{"front":{"display":{"fr":"https://images.openfoodfacts.org/a_fr.jpg","en":"https://images.openfoodfacts.org/a_en.jpg"}}}}}"""
+    assertEquals("https://images.openfoodfacts.org/a_en.jpg", LookupParser.parseOpenFoodFacts(english)!!.imageUrl)
+  }
+
+  @Test fun openFoodFactsPhotoOnlyFromItsOwnServersOverHttps() {
+    val elsewhere = """{"status":1,"product":{"product_name":"X","image_front_url":"https://evil.example.com/x.jpg",
+      "image_url":"http://images.openfoodfacts.org/plain-http.jpg"}}"""
+    assertNull(LookupParser.parseOpenFoodFacts(elsewhere)!!.imageUrl)
+    val none = """{"status":1,"product":{"product_name":"Y"}}"""
+    assertNull(LookupParser.parseOpenFoodFacts(none)!!.imageUrl)
+    // UPCitemdb answers never carry a photo.
+    val upc = """{"code":"OK","items":[{"title":"Z","images":["https://images.openfoodfacts.org/z.jpg"]}]}"""
+    assertNull(LookupParser.parseUpcItemDb(upc)!!.imageUrl)
+  }
+
+  @Test fun imageAddressesAllowed() {
+    assertTrue(ImageUrls.isAllowed("https://images.openfoodfacts.org/images/products/1/front.jpg"))
+    assertTrue(ImageUrls.isAllowed("https://static.openfoodfacts.org/x.png"))
+    assertFalse(ImageUrls.isAllowed("http://images.openfoodfacts.org/x.jpg"))
+    assertFalse(ImageUrls.isAllowed("https://openfoodfacts.org.evil.com/x.jpg"))
+    assertFalse(ImageUrls.isAllowed("https://evilopenfoodfacts.org/x.jpg"))
+    assertFalse(ImageUrls.isAllowed("https://user@images.openfoodfacts.org/x.jpg"))
+    assertFalse(ImageUrls.isAllowed("https://images.openfoodfacts.org:8443/x.jpg"))
+    assertFalse(ImageUrls.isAllowed("file:///sdcard/x.jpg"))
+    assertFalse(ImageUrls.isAllowed(""))
+    assertFalse(ImageUrls.isAllowed(null))
+    assertFalse(ImageUrls.isAllowed("not a url at all"))
+  }
+
+  @Test fun pictureScaling() {
+    assertEquals(1, ImageScaling.sampleSize(640, 480, 640))
+    assertEquals(1, ImageScaling.sampleSize(1000, 800, 640))
+    assertEquals(2, ImageScaling.sampleSize(1280, 960, 640))
+    assertEquals(4, ImageScaling.sampleSize(4000, 3000, 640))
+    assertEquals(8, ImageScaling.sampleSize(3000, 8000, 640))
+    assertEquals(1, ImageScaling.sampleSize(0, 0, 640))
+    assertEquals(640 to 480, ImageScaling.fit(1280, 960, 640))
+    assertEquals(360 to 640, ImageScaling.fit(1080, 1920, 640))
+    assertEquals(300 to 200, ImageScaling.fit(300, 200, 640))
   }
 }

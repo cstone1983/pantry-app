@@ -1,6 +1,7 @@
 package io.github.cstone1983.pantry.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.cstone1983.pantry.PantryApp
@@ -8,6 +9,9 @@ import io.github.cstone1983.pantry.data.ActionResult
 import io.github.cstone1983.pantry.data.BarcodeEntity
 import io.github.cstone1983.pantry.data.BatchEntity
 import io.github.cstone1983.pantry.data.EventEntity
+import io.github.cstone1983.pantry.data.IMAGE_NONE
+import io.github.cstone1983.pantry.data.IMAGE_OPEN_FOOD_FACTS
+import io.github.cstone1983.pantry.data.IMAGE_OWN
 import io.github.cstone1983.pantry.data.ListItemEntity
 import io.github.cstone1983.pantry.data.LocationEntity
 import io.github.cstone1983.pantry.data.ProductEntity
@@ -18,7 +22,10 @@ import io.github.cstone1983.pantry.domain.Level
 import io.github.cstone1983.pantry.domain.LookupResult
 import io.github.cstone1983.pantry.domain.ScanMode
 import io.github.cstone1983.pantry.domain.ScanModes
+import java.io.File
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -62,12 +69,17 @@ data class NewItemState(
   val mode: ScanMode,
   val lookingUp: Boolean = true,
   val found: LookupResult? = null,
+  /** A picture waiting to be saved with the item: Open Food Facts' photo or one just taken. */
+  val picture: File? = null,
+  val pictureIsOwn: Boolean = false,
+  val fetchingPicture: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
   private val pantry = app as PantryApp
   val repo = pantry.repository
   val settings = pantry.settings
+  val images = pantry.images
 
   private data class Raw(
     val locations: List<LocationEntity>,
@@ -100,6 +112,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
   private val _newItem = MutableStateFlow<NewItemState?>(null)
   val newItem: StateFlow<NewItemState?> = _newItem.asStateFlow()
+
+  /** Which items are fetching a picture right now, so their page can show it's working. */
+  private val _fetchingPictures = MutableStateFlow<Set<String>>(emptySet())
+  val fetchingPictures: StateFlow<Set<String>> = _fetchingPictures.asStateFlow()
+
+  /** Progress of "Get missing pictures" in settings: null when it isn't running. */
+  private val _bulkPictures = MutableStateFlow<String?>(null)
+  val bulkPictures: StateFlow<String?> = _bulkPictures.asStateFlow()
+  private var bulkJob: Job? = null
 
   private val _scanMode = MutableStateFlow(settings.scanMode)
   val scanMode: StateFlow<ScanMode> = _scanMode.asStateFlow()
@@ -199,7 +220,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
       } else {
         _newItem.value = NewItemState(code, mode)
         val found = runCatching { pantry.lookup.lookup(code) }.getOrNull()
-        _newItem.value = _newItem.value?.takeIf { it.code == code }?.copy(lookingUp = false, found = found)
+        val url = found?.imageUrl
+        _newItem.value = _newItem.value?.takeIf { it.code == code }?.copy(lookingUp = false, found = found, fetchingPicture = url != null)
+        if (url != null) {
+          val file = images.download(url)
+          val now = _newItem.value
+          if (now != null && now.code == code && !now.pictureIsOwn) {
+            _newItem.value = now.copy(picture = file ?: now.picture, fetchingPicture = false)
+          } else {
+            file?.delete()
+          }
+        }
       }
     }
   }
@@ -217,6 +248,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     report(r)
   }
 
+  /** A photo taken (or picked) in the new-barcode dialog, used instead of Open Food Facts' one. */
+  fun setNewItemPhoto(uri: Uri) {
+    val code = _newItem.value?.code ?: return
+    viewModelScope.launch {
+      val file = images.importUri(getApplication<Application>().contentResolver, uri)
+      images.clearCaptures()
+      if (file == null) {
+        say("Couldn't read that picture")
+        return@launch
+      }
+      val now = _newItem.value
+      if (now == null || now.code != code) {
+        file.delete()
+        return@launch
+      }
+      if (now.picture != file) now.picture?.delete()
+      _newItem.value = now.copy(picture = file, pictureIsOwn = true, fetchingPicture = false)
+    }
+  }
+
+  /**
+   * Gives a newly named (or newly linked) item the dialog's picture, unless it already has one of
+   * its own. Remembers Open Food Facts' address too, so the photo can be fetched again later.
+   */
+  private suspend fun attachPicture(p: ProductEntity, pending: NewItemState) {
+    val url = pending.found?.imageUrl
+    val file = pending.picture
+    val hasOwn = p.imageFile != null && images.exists(p.imageFile)
+    if ((hasOwn || p.imageSource == IMAGE_NONE) && !pending.pictureIsOwn) {
+      file?.delete()
+      if (url != null && p.imageUrl == null) repo.setImage(p.id, p.imageFile, p.imageSource, url)
+      return
+    }
+    val name = file?.let { images.adopt(it, p.id) }
+    when {
+      name != null -> {
+        val old = repo.setImage(p.id, name, if (pending.pictureIsOwn) IMAGE_OWN else IMAGE_OPEN_FOOD_FACTS, url)
+        images.delete(old)
+      }
+      // The photo didn't come in time (or failed): fetch it now, in the background.
+      url != null -> {
+        repo.setImage(p.id, p.imageFile, p.imageSource, url)
+        fetchPictureFrom(p.id, url)
+      }
+    }
+  }
+
   /** Names a new barcode and then does what the scan mode says. */
   fun saveNewItem(name: String, category: String, locationId: String, count: Int, expiry: ExpiryChoice) {
     val pending = _newItem.value ?: return
@@ -224,6 +302,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     viewModelScope.launch {
       val found = pending.found
       val p = repo.createProduct(name, category, brand = found?.brand, size = found?.size, barcode = pending.code)
+      runCatching { attachPicture(p, pending) }
       val r = when (pending.mode) {
         ScanMode.ADD -> repo.addStock(p.id, locationId, count, expiry)
         ScanMode.LIST -> repo.addToList(p.name, p.id, count)
@@ -240,12 +319,102 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     viewModelScope.launch {
       repo.attachBarcode(pending.code, productId)
       val p = repo.dao.product(productId) ?: return@launch
+      // Only fill a gap: an item that has a picture keeps it.
+      if (p.imageFile == null && p.imageSource != IMAGE_NONE) runCatching { attachPicture(p, pending) } else pending.picture?.delete()
       actOn(p, pending.mode)
     }
   }
 
   fun dismissNewItem() {
+    val pending = _newItem.value
     _newItem.value = null
+    pending?.picture?.delete()
+    viewModelScope.launch { images.clearCaptures() }
+  }
+
+  // ---- Pictures ----
+
+  /** Puts a photo from the camera or the phone's pictures on an item, replacing what it had. */
+  fun setOwnPhoto(productId: String, uri: Uri) = viewModelScope.launch {
+    val file = images.importUri(getApplication<Application>().contentResolver, uri)
+    images.clearCaptures()
+    val name = file?.let { images.adopt(it, productId) }
+    if (name == null) {
+      file?.delete()
+      say("Couldn't read that picture")
+      return@launch
+    }
+    val old = repo.setImage(productId, name, IMAGE_OWN)
+    images.delete(old)
+    say("Picture saved")
+  }
+
+  /** Takes the picture off; the app won't fetch one by itself again for this item. */
+  fun removePicture(productId: String) = viewModelScope.launch {
+    val old = repo.setImage(productId, null, IMAGE_NONE)
+    images.delete(old)
+    say("Picture removed")
+  }
+
+  /** Gets the item's photo from Open Food Facts: its known address, else a lookup of its barcodes. */
+  fun fetchPicture(productId: String) = viewModelScope.launch {
+    val ok = fetchPictureNow(productId)
+    say(if (ok) "Picture from Open Food Facts saved" else "Open Food Facts has no picture of this item")
+  }
+
+  private fun fetchPictureFrom(productId: String, url: String) = viewModelScope.launch {
+    fetchPictureNow(productId, url)
+  }
+
+  private suspend fun fetchPictureNow(productId: String, knownUrl: String? = null, codes: List<String>? = null): Boolean {
+    if (productId in _fetchingPictures.value) return false
+    _fetchingPictures.value = _fetchingPictures.value + productId
+    try {
+      val p = repo.dao.product(productId) ?: return false
+      val candidates = buildList {
+        knownUrl?.let { add(it) }
+        p.imageUrl?.let { add(it) }
+      }.distinct()
+      for (url in candidates) if (savePicture(productId, url)) return true
+      for (code in codes ?: repo.dao.barcodesFor(productId).map { it.code }) {
+        val url = runCatching { pantry.lookup.lookupOpenFoodFacts(code) }.getOrNull()?.imageUrl ?: continue
+        if (url !in candidates && savePicture(productId, url)) return true
+      }
+      return false
+    } finally {
+      _fetchingPictures.value = _fetchingPictures.value - productId
+    }
+  }
+
+  private suspend fun savePicture(productId: String, url: String): Boolean {
+    val temp = images.download(url) ?: return false
+    val name = images.adopt(temp, productId) ?: return false.also { temp.delete() }
+    val old = repo.setImage(productId, name, IMAGE_OPEN_FOOD_FACTS, url)
+    images.delete(old)
+    return true
+  }
+
+  /** Fetches pictures for scanned items that have none, a few seconds apart to go easy on the site. */
+  fun fetchMissingPictures() {
+    if (bulkJob?.isActive == true) return
+    bulkJob = viewModelScope.launch {
+      try {
+        val jobs = repo.picturesToFetch { images.exists(it) }
+        if (jobs.isEmpty()) {
+          say("Every scanned item already has a picture")
+          return@launch
+        }
+        var got = 0
+        jobs.forEachIndexed { i, job ->
+          _bulkPictures.value = "Getting pictures: ${i + 1} of ${jobs.size}"
+          if (fetchPictureNow(job.productId, job.url, job.codes)) got++
+          delay(700)
+        }
+        say("Got $got picture${if (got == 1) "" else "s"} for ${jobs.size} item${if (jobs.size == 1) "" else "s"}")
+      } finally {
+        _bulkPictures.value = null
+      }
+    }
   }
 
   // ---- Backup ----

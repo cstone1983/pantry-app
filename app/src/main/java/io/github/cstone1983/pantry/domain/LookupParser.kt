@@ -9,7 +9,21 @@ data class LookupResult(
   val size: String?,
   val categoryId: String,
   val source: String,
+  /** A front photo of the pack (Open Food Facts only), checked by [ImageUrls.isAllowed]. */
+  val imageUrl: String? = null,
 )
+
+/** Which picture addresses the app will download: Open Food Facts' own image servers, over https. */
+object ImageUrls {
+  fun isAllowed(url: String?): Boolean {
+    if (url.isNullOrBlank() || url.length > 500) return false
+    val u = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
+    if (!u.scheme.equals("https", ignoreCase = true)) return false
+    if (u.userInfo != null || (u.port != -1 && u.port != 443)) return false
+    val host = u.host?.lowercase() ?: return false
+    return host == "openfoodfacts.org" || host.endsWith(".openfoodfacts.org")
+  }
+}
 
 /** Parses Open Food Facts and UPCitemdb answers. No network here, so it is easy to test. */
 object LookupParser {
@@ -27,7 +41,27 @@ object LookupParser {
       p.optJSONArray("categories_tags")?.let { a -> for (i in 0 until a.length()) add(a.optString(i)) }
       if (isEmpty()) addAll(p.optString("categories", "").split(','))
     }
-    return LookupResult(name, brand, size, guessFromTags(tags, name), "Open Food Facts")
+    return LookupResult(name, brand, size, guessFromTags(tags, name), "Open Food Facts", frontImage(p))
+  }
+
+  /**
+   * The best front photo: the normal display size first (about 400 px), then the small one, then
+   * whatever `selected_images` lists for the front in any language.
+   */
+  fun frontImage(p: JSONObject): String? {
+    val direct = listOf("image_front_url", "image_url", "image_front_small_url", "image_small_url")
+      .map { p.optString(it, "").trim() }
+    val selected = buildList {
+      val front = p.optJSONObject("selected_images")?.optJSONObject("front")
+      for (size in listOf("display", "small", "thumb")) {
+        val byLang = front?.optJSONObject(size) ?: continue
+        // English first, then any other language the photo was taken for.
+        byLang.optString("en", "").trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+        val keys = byLang.keys()
+        while (keys.hasNext()) add(byLang.optString(keys.next(), "").trim())
+      }
+    }
+    return (direct + selected).firstOrNull { ImageUrls.isAllowed(it) }
   }
 
   /** UPCitemdb `/prod/trial/lookup?upc=<code>`. */

@@ -136,6 +136,7 @@ private fun StockRowItem(vm: MainViewModel, state: UiState, r: StockRow, placeId
   Box {
     ListItem(
       modifier = Modifier.combinedClickable(onClick = onOpen, onLongClick = { menu = true }),
+      leadingContent = { ProductPicture(vm.images, r.product.imageFile, r.product.category, 52.dp) },
       headlineContent = { Text(r.product.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
       supportingContent = {
         Column {
@@ -212,6 +213,7 @@ private fun SoonRow(vm: MainViewModel, state: UiState, row: BatchRow, lead: Int,
   Box {
   ListItem(
     modifier = Modifier.combinedClickable(onClick = { openProduct(row.product.id) }, onLongClick = { menu = true }),
+    leadingContent = { ProductPicture(vm.images, row.product.imageFile, row.product.category, 44.dp) },
     headlineContent = { Text("${row.product.name}${if (b.count > 1) " ×${b.count}" else ""}") },
     supportingContent = {
       Column {

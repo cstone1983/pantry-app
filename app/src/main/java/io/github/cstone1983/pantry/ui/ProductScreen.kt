@@ -40,8 +40,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import io.github.cstone1983.pantry.data.IMAGE_OPEN_FOOD_FACTS
 import io.github.cstone1983.pantry.data.ProductEntity
 import io.github.cstone1983.pantry.domain.Dates
 import io.github.cstone1983.pantry.domain.ExpiryChoice
@@ -69,6 +72,7 @@ fun ProductScreen(vm: MainViewModel, state: UiState, productId: String, onBack: 
       navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
     )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      PictureHeader(vm, state, product)
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text("${batches.sumOf { it.batch.count }} in stock", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         OutlinedButton(onClick = { vm.addProductToList(productId) }) { Text("Add to list") }
@@ -111,6 +115,41 @@ fun ProductScreen(vm: MainViewModel, state: UiState, productId: String, onBack: 
       "Delete ${product.name}?", "This removes the item and everything of it in stock. You can undo it right after.",
       "Delete", { deleting = false },
     ) { vm.deleteProduct(productId) }
+  }
+}
+
+/** The item's picture, with ways to take one, pick one, fetch Open Food Facts' one, or remove it. */
+@Composable
+private fun PictureHeader(vm: MainViewModel, state: UiState, product: ProductEntity) {
+  val fetching by vm.fetchingPictures.collectAsStateWithLifecycle()
+  val photos = rememberPhotoActions(vm.images, onPicked = { vm.setOwnPhoto(product.id, it) }, onError = { vm.say(it) })
+  val hasPicture = product.imageFile != null && vm.images.exists(product.imageFile)
+  val hasCodes = state.barcodes[product.id].orEmpty().isNotEmpty()
+  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    ProductPicture(
+      vm.images, product.imageFile, product.category, 140.dp,
+      contentScale = if (hasPicture) ContentScale.Fit else ContentScale.Crop,
+    )
+    Column(Modifier.weight(1f)) {
+      Text(
+        when {
+          product.id in fetching -> "Getting the picture…"
+          hasPicture && product.imageSource == IMAGE_OPEN_FOOD_FACTS -> "Photo: Open Food Facts contributors (CC BY-SA)"
+          hasPicture -> "Your photo"
+          else -> "No picture yet"
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      TextButton(onClick = photos.takePhoto) { Text(if (hasPicture) "Take a new photo" else "Take photo") }
+      TextButton(onClick = photos.choosePhoto) { Text("Choose from photos") }
+      if (hasCodes && !(hasPicture && product.imageSource == IMAGE_OPEN_FOOD_FACTS)) {
+        TextButton(enabled = product.id !in fetching, onClick = { vm.fetchPicture(product.id) }) { Text("Get from Open Food Facts") }
+      }
+      if (hasPicture) {
+        TextButton(onClick = { vm.removePicture(product.id) }) { Text("Remove picture") }
+      }
+    }
   }
 }
 

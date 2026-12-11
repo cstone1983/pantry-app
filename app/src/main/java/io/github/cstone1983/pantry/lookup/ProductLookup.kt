@@ -15,13 +15,19 @@ import kotlinx.coroutines.withContext
  */
 class ProductLookup(private val timeoutMs: Int = 6000) {
   suspend fun lookup(code: String): LookupResult? = withContext(Dispatchers.IO) {
-    for (form in Barcodes.lookupForms(code).filter { it.all(Char::isDigit) }) {
-      get("https://world.openfoodfacts.org/api/v2/product/$form.json?fields=product_name,product_name_en,generic_name,brands,quantity,categories_tags")
-        ?.let(LookupParser::parseOpenFoodFacts)?.let { return@withContext it }
-    }
+    lookupOpenFoodFacts(code)?.let { return@withContext it }
     for (form in Barcodes.lookupForms(code).filter { it.all(Char::isDigit) }) {
       get("https://api.upcitemdb.com/prod/trial/lookup?upc=$form")
         ?.let(LookupParser::parseUpcItemDb)?.let { return@withContext it }
+    }
+    null
+  }
+
+  /** Open Food Facts only: its answer is the one that can carry a photo. */
+  suspend fun lookupOpenFoodFacts(code: String): LookupResult? = withContext(Dispatchers.IO) {
+    for (form in Barcodes.lookupForms(code).filter { it.all(Char::isDigit) }) {
+      get("https://world.openfoodfacts.org/api/v2/product/$form.json?fields=product_name,product_name_en,generic_name,brands,quantity,categories_tags,image_front_url,image_url,image_front_small_url,image_small_url,selected_images")
+        ?.let(LookupParser::parseOpenFoodFacts)?.let { return@withContext it }
     }
     null
   }

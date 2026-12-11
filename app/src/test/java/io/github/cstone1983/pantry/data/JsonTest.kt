@@ -15,6 +15,8 @@ class JsonTest {
     assertEquals(b, Json.batchFrom(Json.batch(b)))
     val p = ProductEntity(name = "A", brand = null, size = "1 lb", minQty = 2, staple = true, shelfLifeDays = null, defaultLocationId = "x")
     assertEquals(p, Json.productFrom(Json.product(p)))
+    val pic = p.copy(imageFile = "f.jpg", imageSource = IMAGE_OWN, imageUrl = "https://images.openfoodfacts.org/f.jpg")
+    assertEquals(pic, Json.productFrom(Json.product(pic)))
     val i = ListItemEntity(name = "B", productId = null, qty = 3, note = "n", category = "dairy", checked = true, createdAt = 4)
     assertEquals(i, Json.listItemFrom(Json.listItem(i)))
   }

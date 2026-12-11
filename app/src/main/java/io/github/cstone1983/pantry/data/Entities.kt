@@ -41,7 +41,20 @@ data class ProductEntity(
   val defaultLocationId: String? = null,
   val updatedAt: Long = 0,
   val deleted: Boolean = false,
+  /** File name of its picture in the app's own picture folder; null shows the category icon. */
+  val imageFile: String? = null,
+  /**
+   * Where the picture came from: [IMAGE_OPEN_FOOD_FACTS] or [IMAGE_OWN]; [IMAGE_NONE] when the
+   * person took it off, so the app doesn't fetch one again by itself.
+   */
+  val imageSource: String? = null,
+  /** Open Food Facts' address for its photo, kept so it can be fetched again (new phone, restore). */
+  val imageUrl: String? = null,
 )
+
+const val IMAGE_OPEN_FOOD_FACTS = "openfoodfacts"
+const val IMAGE_OWN = "own"
+const val IMAGE_NONE = "none"
 
 /** Barcode memory: once a code is named it always means that product. Several codes per product. */
 @Entity(tableName = "barcodes", indices = [Index("productId")])

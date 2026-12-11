@@ -102,11 +102,11 @@ fun ListScreen(vm: MainViewModel, state: UiState, onPutAway: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
       open.groupBy { it.category }.toSortedMap(compareBy { Categories.get(it).aisle }).forEach { (cat, items) ->
         item(key = "cat-$cat") { SectionTitle(Categories.get(cat).label) }
-        items(items, key = { it.id }) { ListRow(vm, it) { editing = it } }
+        items(items, key = { it.id }) { ListRow(vm, state, it) { editing = it } }
       }
       if (inCart.isNotEmpty()) {
         item(key = "cart") { SectionTitle("In the cart (${inCart.size})") }
-        items(inCart, key = { it.id }) { ListRow(vm, it) { editing = it } }
+        items(inCart, key = { it.id }) { ListRow(vm, state, it) { editing = it } }
       }
       item { Spacer(Modifier.padding(32.dp)) }
     }
@@ -116,10 +116,12 @@ fun ListScreen(vm: MainViewModel, state: UiState, onPutAway: () -> Unit) {
 }
 
 @Composable
-private fun ListRow(vm: MainViewModel, item: ListItemEntity, onEdit: () -> Unit) {
+private fun ListRow(vm: MainViewModel, state: UiState, item: ListItemEntity, onEdit: () -> Unit) {
   Row(Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
     Checkbox(checked = item.checked, onCheckedChange = { vm.setChecked(item.id, it) })
-    Column(Modifier.weight(1f)) {
+    val product = state.product(item.productId)
+    ProductPicture(vm.images, product?.imageFile, product?.category ?: item.category, 40.dp)
+    Column(Modifier.weight(1f).padding(start = 12.dp)) {
       Text(
         (if (item.qty > 1) "${item.qty} × " else "") + item.name,
         textDecoration = if (item.checked) TextDecoration.LineThrough else null,
@@ -199,7 +201,10 @@ fun PutAwayScreen(vm: MainViewModel, state: UiState, onBack: () -> Unit) {
         val product = state.product(line.productId)
         Card(Modifier.fillMaxWidth()) {
           Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(line.name, style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              ProductPicture(vm.images, product?.imageFile, product?.category ?: line.category, 40.dp)
+              Text(line.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 12.dp))
+            }
             SwitchRow("Add to stock", if (line.skip) "Just take it off the list" else null, !line.skip) { lines[i] = line.copy(skip = !it) }
             if (!line.skip) {
               CountStepper(line.count, { lines[i] = line.copy(count = it) })

@@ -202,6 +202,35 @@ private fun analyze(
     .addOnCompleteListener { proxy.close() }
 }
 
+/** The picture that will be saved with a new item, with ways to take or pick a different one. */
+@Composable
+private fun NewItemPicture(vm: MainViewModel, pending: NewItemState, category: String, photos: PhotoActions) {
+  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val file = pending.picture
+    if (file != null) {
+      PreviewPicture(vm.images, file, 96.dp)
+    } else {
+      ProductPicture(vm.images, null, category, 96.dp)
+    }
+    Column(Modifier.weight(1f)) {
+      Text(
+        when {
+          pending.fetchingPicture -> "Getting the picture…"
+          file != null && pending.pictureIsOwn -> "Your photo"
+          file != null -> "Photo from Open Food Facts"
+          else -> "No picture found. Take one so it's easy to spot in your lists."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Row {
+        TextButton(onClick = photos.takePhoto) { Text(if (file == null) "Take photo" else "Retake") }
+        TextButton(onClick = photos.choosePhoto) { Text("Choose") }
+      }
+    }
+  }
+}
+
 /** A barcode the app hasn't seen: name it once (filled in from the lookup), or link it to a known item. */
 @Composable
 private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemState) {
@@ -220,6 +249,7 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
       category = found.categoryId
     }
   }
+  val photos = rememberPhotoActions(vm.images, onPicked = { vm.setNewItemPhoto(it) }, onError = { vm.say(it) })
   val placeId = locationId
     ?: (state.locations.firstOrNull { it.kind == Categories.get(category).home } ?: state.locations.firstOrNull())?.id
   val kind = state.locations.firstOrNull { it.id == placeId }?.kind
@@ -244,6 +274,7 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
             )
             else -> Text("Not found online. Give it a name and the app will remember it.", style = MaterialTheme.typography.bodySmall)
           }
+          if (!pending.lookingUp) NewItemPicture(vm, pending, category, photos)
           OutlinedTextField(
             name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

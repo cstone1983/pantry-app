@@ -386,4 +386,93 @@ class PantryRepositoryTest {
     repo.undo()
     assertEquals(EventType.ADDED.name, repo.dao.lastUndoable()?.type)
   }
+
+  // ---- Pictures ----
+
+  @Test fun setImageReturnsTheFileItReplaced() = runBlocking {
+    val milk = repo.createProduct("Milk", barcode = "036000291452")
+    assertNull(repo.setImage(milk.id, "a.jpg", IMAGE_OPEN_FOOD_FACTS, "https://images.openfoodfacts.org/a.jpg"))
+    assertEquals("a.jpg", repo.setImage(milk.id, "b.jpg", IMAGE_OWN))
+    val p = repo.dao.product(milk.id)!!
+    assertEquals("b.jpg", p.imageFile)
+    assertEquals(IMAGE_OWN, p.imageSource)
+    // The Open Food Facts address is kept for later.
+    assertEquals("https://images.openfoodfacts.org/a.jpg", p.imageUrl)
+    assertEquals("b.jpg", repo.setImage(milk.id, null, IMAGE_NONE))
+    assertNull(repo.dao.product(milk.id)!!.imageFile)
+    assertNull(repo.setImage("no-such-item", "c.jpg", IMAGE_OWN))
+  }
+
+  @Test fun editsAndUndoLeaveThePictureAlone() = runBlocking {
+    val milk = repo.createProduct("Milk")
+    repo.setImage(milk.id, "a.jpg", IMAGE_OWN)
+    // An edit made from a copy read before the picture was set doesn't take it away.
+    val edit = repo.updateProduct(milk.copy(minQty = 2))
+    assertEquals("a.jpg", repo.dao.product(milk.id)!!.imageFile)
+    // A new picture after the edit; undoing the edit keeps it (the old file may be gone).
+    repo.setImage(milk.id, "b.jpg", IMAGE_OWN)
+    repo.undo(edit.eventId)
+    val p = repo.dao.product(milk.id)!!
+    assertEquals(0, p.minQty)
+    assertEquals("b.jpg", p.imageFile)
+  }
+
+  @Test fun deletingAndRestoringAnItemKeepsItsPicture() = runBlocking {
+    val milk = repo.createProduct("Milk")
+    repo.setImage(milk.id, "a.jpg", IMAGE_OPEN_FOOD_FACTS)
+    val r = repo.deleteProduct(milk.id)
+    repo.undo(r.eventId)
+    val p = repo.dao.product(milk.id)!!
+    assertFalse(p.deleted)
+    assertEquals("a.jpg", p.imageFile)
+  }
+
+  @Test fun whichItemsGetAPictureFetched() = runBlocking {
+    val scanned = repo.createProduct("Cereal", barcode = "016000275287")
+    val byHand = repo.createProduct("Apples")
+    val own = repo.createProduct("Jam", barcode = "4006381333931")
+    repo.setImage(own.id, "own.jpg", IMAGE_OWN)
+    val removed = repo.createProduct("Soup", barcode = "051000012616")
+    repo.setImage(removed.id, null, IMAGE_NONE, "https://images.openfoodfacts.org/soup.jpg")
+    val restored = repo.createProduct("Pasta", barcode = "076808280708")
+    repo.setImage(restored.id, "gone.jpg", IMAGE_OPEN_FOOD_FACTS, "https://images.openfoodfacts.org/pasta.jpg")
+    val failed = repo.createProduct("Rice", barcode = "0074312000140")
+    repo.setImage(failed.id, null, null, "https://images.openfoodfacts.org/rice.jpg")
+    val fine = repo.createProduct("Tea", barcode = "0070177067809")
+    repo.setImage(fine.id, "tea.jpg", IMAGE_OPEN_FOOD_FACTS, "https://images.openfoodfacts.org/tea.jpg")
+
+    // own.jpg is missing too, but an own photo can't be fetched again; tea.jpg is on the phone.
+    val jobs = repo.picturesToFetch { it == "tea.jpg" }.associateBy { it.productId }
+    assertEquals(setOf(scanned.id, restored.id, failed.id), jobs.keys)
+    assertEquals(listOf("0016000275287"), jobs.getValue(scanned.id).codes)
+    assertNull(jobs.getValue(scanned.id).url)
+    assertEquals("https://images.openfoodfacts.org/pasta.jpg", jobs.getValue(restored.id).url)
+    assertEquals("https://images.openfoodfacts.org/rice.jpg", jobs.getValue(failed.id).url)
+    assertFalse(byHand.id in jobs)
+  }
+
+  @Test fun backupsCarryPictureDetails() = runBlocking {
+    val milk = repo.createProduct("Milk", barcode = "036000291452")
+    repo.setImage(milk.id, "a.jpg", IMAGE_OPEN_FOOD_FACTS, "https://images.openfoodfacts.org/a.jpg")
+    val backup = repo.exportBackup()
+    repo.setImage(milk.id, null, IMAGE_NONE)
+    repo.importBackup(backup)
+    val p = repo.dao.product(milk.id)!!
+    assertEquals("a.jpg", p.imageFile)
+    assertEquals(IMAGE_OPEN_FOOD_FACTS, p.imageSource)
+    assertEquals("https://images.openfoodfacts.org/a.jpg", p.imageUrl)
+  }
+
+  @Test fun oldBackupsWithoutPicturesStillRestore() = runBlocking {
+    val old = """{"app":"pantry","version":1,
+      "locations":[{"id":"l1","name":"Pantry","kind":"PANTRY","sortOrder":0,"updatedAt":1,"deleted":false}],
+      "products":[{"id":"p1","name":"Rice","brand":null,"size":null,"category":"dry","notes":"","minQty":0,"staple":false,
+        "neverExpires":false,"shelfLifeDays":null,"defaultLocationId":null,"updatedAt":1,"deleted":false}],
+      "barcodes":[],"batches":[],"listItems":[]}"""
+    repo.importBackup(old)
+    val p = repo.dao.product("p1")!!
+    assertEquals("Rice", p.name)
+    assertNull(p.imageFile)
+    assertNull(p.imageUrl)
+  }
 }
