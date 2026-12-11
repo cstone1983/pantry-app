@@ -48,7 +48,7 @@ class AppFlowTest {
     waitFor(hasText("Show used up"))
     rule.onNodeWithContentDescription("Add by hand").performClick()
     waitFor(hasText("Add to stock"))
-    rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Milk")
+    rule.onNode(hasSetTextAction() and hasText("Item")).performTextInput("Milk")
     rule.onNode(hasText("Add") and hasClickAction()).performClick()
     waitFor(hasText("Use 1"))
     waitFor(hasText("Fridge", substring = true))
