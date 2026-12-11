@@ -338,7 +338,11 @@ fun PillChip(
     selected = selected,
     onClick = onClick,
     label = { Text(label) },
-    leadingIcon = icon?.let { { Icon(it, null, Modifier.padding(start = 2.dp)) } },
+    leadingIcon = if (icon != null) {
+      { Icon(icon, null, Modifier.padding(start = 2.dp)) }
+    } else {
+      null
+    },
     shape = RoundedCornerShape(20.dp),
     modifier = modifier.height(40.dp),
     colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(

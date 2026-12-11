@@ -10,6 +10,29 @@ adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
 
 fail=0
 
+# The emulator's launcher sometimes shows an "isn't responding" box over everything.
+adb shell settings put global hide_error_dialogs 1 || true
+dump() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
+  adb pull /sdcard/ui.xml "$1" > /dev/null 2>&1 || true
+}
+# Presses Wait on any "isn't responding" box, then checks again.
+clear_anr() {
+  for _ in 1 2 3; do
+    dump /tmp/anr.xml
+    grep -q "isn't responding" /tmp/anr.xml 2>/dev/null || return 0
+    local b
+    b=$(grep -oE 'text="Wait"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' /tmp/anr.xml | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)
+    if [ -n "$b" ]; then
+      read -r x1 y1 x2 y2 <<< "$(echo "$b" | tr -c '0-9' ' ')"
+      adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
+    else
+      adb shell input keyevent KEYCODE_BACK
+    fi
+    sleep 3
+  done
+}
+
 # $1 name, $2 size, $3 density
 check() {
   local name=$1
@@ -19,9 +42,9 @@ check() {
   adb shell am force-stop $PKG
   adb shell am start -W -n $PKG/.MainActivity --es tab scan
   sleep 12
+  clear_anr
   adb exec-out screencap -p > "$OUT/$name.png"
-  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/ui.xml "$OUT/$name.xml" > /dev/null 2>&1 || true
+  dump "$OUT/$name.xml"
   echo "=== $name ($2 at density $3): text on screen"
   if [ -s "$OUT/$name.xml" ]; then
     grep -oE '(text|content-desc)="[^"]+"[^>]*bounds="[^"]+"' "$OUT/$name.xml" | sed -E 's/ (resource-id|class|package|checkable|checked|clickable|enabled|focusable|focused|scrollable|long-clickable|password|selected|index|text|content-desc)="[^"]*"//g; s/^/  /' | head -60
