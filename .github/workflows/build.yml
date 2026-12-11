@@ -49,7 +49,7 @@ jobs:
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           badge=$("$bt/aapt2" dump badging "${apks[0]}" | head -1)
           echo "$badge"
-          pkg=$(sed -nE "s/.*name='([^']+)'.*/\1/p" <<<"$badge")
+          pkg=$(sed -nE "s/^package: name='([^']+)'.*/\1/p" <<<"$badge")
           code=$(sed -nE "s/.*versionCode='([^']+)'.*/\1/p" <<<"$badge")
           name=$(sed -nE "s/.*versionName='([^']+)'.*/\1/p" <<<"$badge")
           [ "$pkg" = io.github.cstone1983.pantry ] || { echo "package is '$pkg'"; exit 1; }
