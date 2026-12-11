@@ -1,0 +1,77 @@
+package io.github.cstone1983.pantry.ui
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.cstone1983.pantry.MainActivity
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** Taps through the main screens the way a person would, on a fresh install. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class AppFlowTest {
+  @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+  private fun waitFor(matcher: SemanticsMatcher) = rule.waitUntilAtLeastOneExists(matcher, 10_000)
+
+  private fun tab(label: String) = rule.onAllNodes(hasText(label) and hasClickAction()).onFirst().performClick()
+
+  @Test fun addUseAndShop() {
+    // Add milk by hand from the stock screen.
+    waitFor(hasText("Show used up"))
+    rule.onNodeWithContentDescription("Add by hand").performClick()
+    waitFor(hasText("Add to stock"))
+    rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Milk")
+    rule.onNode(hasText("Add") and hasClickAction()).performClick()
+    waitFor(hasText("Use 1"))
+    waitFor(hasText("Fridge", substring = true))
+
+    // Use the only one: the message offers to put it on the list.
+    rule.onNode(hasText("Use 1") and hasClickAction()).performClick()
+    waitFor(hasText("Used Milk", substring = true))
+    rule.onNodeWithText("Add to list").performClick()
+    waitFor(hasText("Milk is on the list"))
+
+    // The other screens open.
+    tab("Use first")
+    waitFor(hasText("7 days"))
+    tab("Scan")
+    waitFor(hasText("Or type a barcode"))
+
+    // Shopping list: add a line by typing.
+    tab("List")
+    waitFor(hasText("Add low items"))
+    waitFor(hasText("Milk"))
+    rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Bananas")
+    rule.onNodeWithContentDescription("Add").performClick()
+    waitFor(hasText("Bananas is on the list"))
+  }
+
+  @Test fun menuScreensOpen() {
+    waitFor(hasText("Show used up"))
+    rule.onNodeWithContentDescription("More").performClick()
+    rule.onNodeWithText("Places").performClick()
+    waitFor(hasText("Freezer"))
+    rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    rule.onNodeWithContentDescription("More").performClick()
+    rule.onNodeWithText("Settings and backup").performClick()
+    waitFor(hasText("Save backup", substring = true))
+    rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    rule.onNodeWithContentDescription("More").performClick()
+    rule.onNodeWithText("Activity history").performClick()
+    waitFor(hasText("Activity history"))
+  }
+}
