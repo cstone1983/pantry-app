@@ -1,5 +1,7 @@
 package io.github.cstone1983.pantry.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
@@ -25,7 +27,19 @@ import org.robolectric.annotation.Config
 class AppFlowTest {
   @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
-  private fun waitFor(matcher: SemanticsMatcher) = rule.waitUntilAtLeastOneExists(matcher, 10_000)
+  private fun waitFor(matcher: SemanticsMatcher) {
+    try {
+      rule.waitUntilAtLeastOneExists(matcher, 10_000)
+    } catch (e: Throwable) {
+      val shown = rule.onAllNodes(SemanticsMatcher("anything") { true }, useUnmergedTree = true)
+        .fetchSemanticsNodes()
+        .mapNotNull { n ->
+          (n.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+            ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString())?.takeIf { it.isNotBlank() }
+        }
+      throw AssertionError("Never saw ${matcher.description}. On screen: $shown", e)
+    }
+  }
 
   private fun tab(label: String) = rule.onAllNodes(hasText(label) and hasClickAction()).onFirst().performClick()
 

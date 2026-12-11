@@ -35,7 +35,17 @@ android {
     targetCompatibility = JavaVersion.VERSION_17
   }
 
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { test ->
+        test.testLogging {
+          events("failed")
+          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+      }
+    }
+  }
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
