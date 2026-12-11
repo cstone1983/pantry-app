@@ -24,8 +24,7 @@ import org.robolectric.annotation.Config
 /** Taps through the main screens the way a person would, on a fresh install. */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
-// A normal phone screen; Robolectric's default is so short that a message can cover the first row.
-@Config(sdk = [34], qualifiers = "w411dp-h891dp")
+@Config(sdk = [34])
 class AppFlowTest {
   @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
@@ -55,7 +54,7 @@ class AppFlowTest {
     waitFor(hasContentDescription("Use 1"))
     waitFor(hasText("Fridge", substring = true))
 
-    // Let the "added" message go, then use the only one: the message offers to put it on the list.
+    // Robolectric's screen is short enough for the "added" message to cover the row: let it go, then use the only one: the message offers to put it on the list.
     rule.waitUntilDoesNotExist(hasText("Undo"), 10_000)
     rule.onNode(hasContentDescription("Use 1") and hasClickAction()).performClick()
     waitFor(hasText("Used Milk", substring = true))
