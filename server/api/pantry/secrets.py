@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from .config import settings
 
 KROGER_FILE = "kroger.json"
+DIRECTORY_FILE = "authentik-directory.json"
 
 
 @dataclass(frozen=True)
@@ -54,4 +55,38 @@ def save_kroger(client_id: str, client_secret: str) -> None:
         json.dump(
             {"client_id": client_id, "client_secret": client_secret, "saved_at": time.time()}, fh
         )
+    os.replace(tmp, target)
+
+
+# The read-only Authentik token (service account pantry-directory, "view users" only) that lets
+# the owner pick family members from the people already in Authentik.
+
+
+def _directory_path():
+    return settings.secrets_dir / DIRECTORY_FILE
+
+
+def load_directory_token() -> str | None:
+    try:
+        raw = json.loads(_directory_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    token = str(raw.get("token") or "").strip()
+    return token or None
+
+
+def save_directory_token(token: str) -> None:
+    _write_private(_directory_path(), {"token": token, "saved_at": time.time()})
+
+
+def _write_private(target, data: dict) -> None:
+    folder = settings.secrets_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chmod(folder, 0o700)
+    tmp = target.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
     os.replace(tmp, target)

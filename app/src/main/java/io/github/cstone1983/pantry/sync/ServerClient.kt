@@ -91,6 +91,9 @@ class ServerClient(
   suspend fun addMember(username: String, name: String): JSONObject =
     json("POST", "/household/members", JSONObject().put("username", username).put("name", name))
 
+  /** Owner only: the people already on the sign-in server, to pick family members from. */
+  suspend fun people(): JSONObject = json("GET", "/household/people")
+
   /** Owner only: takes someone out of the family group. */
   suspend fun removeMember(username: String): JSONObject =
     json("DELETE", "/household/members/" + java.net.URLEncoder.encode(username, "UTF-8").replace("+", "%20"))

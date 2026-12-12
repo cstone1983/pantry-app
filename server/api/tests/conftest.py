@@ -45,6 +45,9 @@ def configured(tmp_path, monkeypatch):
     # Tests never resolve real hosts.
     monkeypatch.setattr(images, "_public_address", lambda host: host != "internal.example.test")
     lookup.source_state.clear()
+    from pantry import directory
+
+    directory.clear_cache()
     from pantry import identify
 
     identify.limit._calls.clear()

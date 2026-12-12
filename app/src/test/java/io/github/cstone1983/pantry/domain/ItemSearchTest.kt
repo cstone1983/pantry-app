@@ -49,4 +49,32 @@ class HouseholdTest {
     assertFalse(Household.validUsername("two words"))
     assertFalse(Household.validUsername(""))
   }
+
+  @Test fun readsThePeopleList() {
+    val people = Household.parsePeople(
+      JSONObject(
+        """{"people":[{"username":"chris","name":"Chris","owner":true,"you":true},""" +
+          """{"username":"kid1","name":"Anna","member":true},{"username":"zed","name":""},{"username":"bad name"},{}]}""",
+      ),
+    )
+    assertEquals(listOf("chris", "kid1", "zed"), people.map { it.username })
+    assertFalse(people[0].pickable)
+    assertFalse(people[1].pickable)
+    assertTrue(people[2].pickable)
+    assertEquals("zed", people[2].shown)
+    assertTrue(Household.parsePeople(JSONObject("{}")).isEmpty())
+  }
+
+  @Test fun searchFindsByNameOrSignInNameWithNewPeopleFirst() {
+    val people = listOf(
+      Household.Person("chris", "Chris Stone", owner = true, member = false, you = true),
+      Household.Person("kid1", "Anna Stone", owner = false, member = true, you = false),
+      Household.Person("bstone", "Ben Stone", owner = false, member = false, you = false),
+      Household.Person("jessy", "", owner = false, member = false, you = false),
+    )
+    assertEquals(listOf("bstone", "jessy", "kid1", "chris"), Household.filterPeople(people, "").map { it.username })
+    assertEquals(listOf("bstone", "kid1", "chris"), Household.filterPeople(people, " STONE ").map { it.username })
+    assertEquals(listOf("jessy"), Household.filterPeople(people, "jes").map { it.username })
+    assertTrue(Household.filterPeople(people, "nobody").isEmpty())
+  }
 }
