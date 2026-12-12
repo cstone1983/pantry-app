@@ -38,6 +38,12 @@ data class ClaudeAnswer(
   val image: String?,
   /** For barcode answers, the https page Claude found the barcode listed on. */
   val foundAt: String? = null,
+  /** Photo with no barcode only: sold loose, by the piece or by weight (produce, bulk bins). */
+  val loose: Boolean = false,
+  /** Photo with no barcode only: how many pieces Claude counted in the photo; 0 when it couldn't tell. */
+  val count: Int = 0,
+  /** Photo with no barcode only: what one counted piece is ("each", "bunch", "bag"), or null. */
+  val unit: String? = null,
 ) {
   /** The site [foundAt] is on, without a leading "www.", for showing as "Found on …". */
   val foundOn: String?
@@ -114,7 +120,7 @@ object LookupParser {
   const val CLAUDE_PHOTO = "Claude (photo)"
 
   /**
-   * The household server's `/identify/<code>/barcode` or `/photo` answer. Anything that isn't one
+   * The household server's `/identify/<code>/barcode`, `/identify/<code>/photo` or `/identify/item` answer. Anything that isn't one
    * of the two Claude sources is not an answer. A name below Claude's bar never shows.
    */
   fun parseClaude(o: JSONObject): ClaudeAnswer? {
@@ -139,6 +145,9 @@ object LookupParser {
       source = source,
       image = image,
       foundAt = foundAt,
+      loose = known && o.optBoolean("loose", false),
+      count = if (known) o.optInt("count", 0).coerceIn(0, 99) else 0,
+      unit = text("unit", 20).lowercase().filter { it in 'a'..'z' || it == ' ' }.trim().takeIf { known && it.isNotEmpty() },
     )
   }
 

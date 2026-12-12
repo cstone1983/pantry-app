@@ -68,6 +68,10 @@ def blank_answer(code: str, mode: str) -> dict[str, Any]:
         "image": None,
         "found_at": "",
         "cached": False,
+        # Only for a photo with no barcode (mode "item"): sold loose, pieces counted, what one piece is.
+        "loose": False,
+        "count": 0,
+        "unit": "",
     }
 
 
@@ -255,6 +259,34 @@ def photo_for_claude(data: bytes) -> tuple[str, str]:
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         raise ValueError("not a picture") from exc
     raise ValueError("picture could not be made small enough")
+
+
+_UNIT = re.compile(r"[^a-z ]")
+
+
+def by_item_photo(image_id: str, data: bytes, client: httpx.Client) -> dict:
+    """A photo of something with no barcode (produce, bulk, bakery, leftovers).
+
+    Nothing is remembered: with no barcode there is nothing to look up next time. The app keeps
+    the item by its name once the owner saves it."""
+    encoded, media_type = photo_for_claude(data)
+    body = _ask({"mode": "item", "barcode": "", "hints": "", "media_type": media_type, "image_b64": encoded}, client)
+    answer = _fill(blank_answer("", "item"), body, settings.claude_photo_min_confidence)
+    answer["source"] = SOURCE_PHOTO
+    answer["image"] = f"/images/{image_id}"
+    if answer["known"]:
+        try:
+            count = int(round(float(body.get("count") or 0)))
+        except (TypeError, ValueError):
+            count = 0
+        answer.update(
+            loose=body.get("loose") is True,
+            count=max(0, min(99, count)),
+            unit=_UNIT.sub("", _clean(body.get("unit"), 20).lower()).strip(),
+        )
+    # A photo answer never comes from a web page.
+    answer["found_at"] = ""
+    return answer
 
 
 def by_photo(code: str, image_id: str, data: bytes, client: httpx.Client) -> dict:

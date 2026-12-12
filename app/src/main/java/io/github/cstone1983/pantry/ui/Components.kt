@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -17,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
@@ -40,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -181,6 +184,8 @@ fun AddItemDialog(
   onAddExisting: (productId: String, locationId: String, count: Int, expiry: ExpiryChoice) -> Unit,
   onAddNew: (name: String, category: String, locationId: String, count: Int, expiry: ExpiryChoice) -> Unit,
   initialLocationId: String? = null,
+  /** Something with no barcode and no name yet: take a photo and let Claude name it. */
+  onPhoto: (() -> Unit)? = null,
 ) {
   var name by remember { mutableStateOf("") }
   var product by remember { mutableStateOf<ProductEntity?>(null) }
@@ -210,6 +215,12 @@ fun AddItemDialog(
     title = { Text("Add to stock") },
     text = {
       Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (onPhoto != null) {
+          OutlinedButton(onClick = onPhoto, modifier = Modifier.fillMaxWidth().testTag("addByPhoto")) {
+            Icon(Icons.Filled.CameraAlt, null, Modifier.size(18.dp))
+            Text("No barcode? Take a photo", Modifier.padding(start = 6.dp))
+          }
+        }
         NameField(
           value = name,
           onChange = {

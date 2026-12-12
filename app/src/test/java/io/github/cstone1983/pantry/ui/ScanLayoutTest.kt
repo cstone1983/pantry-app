@@ -52,6 +52,13 @@ abstract class ScanLayoutCheck {
     shown.forEach { rule.onAllNodes(hasText(it) and hasClickAction()).onFirst().assertIsDisplayed() }
     rule.onNode(hasContentDescription("Type a barcode")).assertIsDisplayed()
     rule.onNode(hasText("LAST SCAN")).assertIsDisplayed()
+    // In Add mode the No barcode button sits on the camera, clear of its other buttons.
+    rule.onAllNodes(hasText("Add") and hasClickAction()).onFirst().performClick()
+    rule.waitUntilAtLeastOneExists(hasTestTag("noBarcode"), 5_000)
+    val noBarcode = rule.onNode(hasTestTag("noBarcode")).assertIsDisplayed().getBoundsInRoot().toRect()
+    val typing = rule.onNode(hasContentDescription("Type a barcode")).getBoundsInRoot().toRect()
+    assertTrue("No barcode $noBarcode sits inside the camera $camera", camera.contains(noBarcode.topLeft) && camera.contains(noBarcode.bottomRight))
+    assertFalse("No barcode $noBarcode overlaps Type a barcode $typing", noBarcode.overlaps(typing))
   }
 }
 

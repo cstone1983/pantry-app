@@ -60,6 +60,12 @@ class ServerClient(
     return JSONObject(String(call("POST", "/identify/$code/photo", body, type, "application/json", CLAUDE_TIMEOUT_MS)))
   }
 
+  /** Sends a photo of something with no barcode (produce, bulk, leftovers) for Claude to name. */
+  suspend fun identifyItem(file: File): JSONObject {
+    val (body, type) = photoForm(file)
+    return JSONObject(String(call("POST", "/identify/item", body, type, "application/json", CLAUDE_TIMEOUT_MS)))
+  }
+
   /** The owner confirmed (and maybe fixed) Claude's answer: the server remembers it for this barcode. */
   suspend fun acceptIdentified(code: String, answer: JSONObject): JSONObject {
     require(code.isNotEmpty() && code.all { it.isDigit() }) { "A barcode here is digits only" }

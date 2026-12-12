@@ -49,7 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.cstone1983.pantry.domain.Categories
 import io.github.cstone1983.pantry.domain.Dates
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cstone1983.pantry.domain.Level
+import io.github.cstone1983.pantry.domain.ScanMode
 
 /** Everything in stock, by item, filtered by place, category or a search. */
 @Composable
@@ -59,6 +61,8 @@ fun StockScreen(vm: MainViewModel, state: UiState, openProduct: (String) -> Unit
   var showEmpty by rememberSaveable { mutableStateOf(false) }
   var adding by remember { mutableStateOf(false) }
   val lead = vm.settings.leadDays
+  val newItem by vm.newItem.collectAsStateWithLifecycle()
+  val photo = rememberPhotoActions(vm.images, onPicked = { vm.startNoBarcode(it, ScanMode.ADD) }, onError = { vm.say(it) })
 
   val rows = state.stock
     .filter { showEmpty || it.total > 0 }
@@ -138,8 +142,10 @@ fun StockScreen(vm: MainViewModel, state: UiState, openProduct: (String) -> Unit
       onAddExisting = { pid, loc, n, e -> vm.addStock(pid, loc, n, e) },
       onAddNew = { name, cat, loc, n, e -> vm.addNew(name, cat, loc, n, e) },
       initialLocationId = placeId,
+      onPhoto = { adding = false; photo.takePhoto() },
     )
   }
+  newItem?.takeIf { it.noBarcode }?.let { NewItemDialog(vm, state, it, startPlaceId = placeId) }
 }
 
 @Composable
