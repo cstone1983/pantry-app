@@ -10,7 +10,9 @@ import base64
 import datetime as dt
 import io
 import logging
+import re
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from PIL import Image, ImageOps
@@ -25,6 +27,10 @@ KEY = "claude"
 SOURCE_BARCODE = "Claude (barcode)"
 SOURCE_PHOTO = "Claude (photo)"
 CREDIT = "Identified by Claude, confirmed by you"
+CREDIT_FOUND_AT = "Identified by Claude from {host}, confirmed by you"
+# Barcode lookups let Claude search the web, so it can take longer than a photo read.
+HOOK_TIMEOUT = 140
+_HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 # A barcode-only answer is remembered this long, so the same code isn't asked about again.
 BARCODE_TRY_FRESH = dt.timedelta(days=30)
 # The web hook takes about 125,000 characters in all, so the photo sent to Claude stays well under.
@@ -57,8 +63,30 @@ def blank_answer(code: str, mode: str) -> dict[str, Any]:
         "reason": "",
         "source": SOURCE_BARCODE if mode == "barcode" else SOURCE_PHOTO,
         "image": None,
+        "found_at": "",
         "cached": False,
     }
+
+
+def found_at(value: Any) -> str:
+    """The https page Claude says it found the barcode on, reduced to host and path; "" if it isn't one."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 500:
+        return ""
+    try:
+        parts = urlsplit(value.strip())
+        port = parts.port
+    except ValueError:
+        return ""
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or parts.username or parts.password or port or not _HOST.match(host):
+        return ""
+    path = parts.path if re.fullmatch(r"[A-Za-z0-9/._~%+-]*", parts.path or "") else ""
+    return f"https://{host}{path}"[:300]
+
+
+def found_at_host(value: Any) -> str:
+    url = found_at(value)
+    return urlsplit(url).hostname or "" if url else ""
 
 
 def _clean(value: Any, length: int) -> str:
@@ -78,7 +106,7 @@ def _ask(payload: dict, client: httpx.Client) -> dict:
             settings.claude_hook_url,
             json=payload,
             headers={"x-pantry-key": settings.claude_hook_key, "User-Agent": f"PantryServer/{VERSION}"},
-            timeout=120,
+            timeout=HOOK_TIMEOUT,
         )
     except httpx.HTTPError as exc:
         lookup._note(KEY, False, type(exc).__name__)
@@ -96,7 +124,7 @@ def _ask(payload: dict, client: httpx.Client) -> dict:
     return body
 
 
-def _fill(answer: dict, body: dict, min_confidence: float) -> dict:
+def _fill(answer: dict, body: dict, min_confidence: float, need_page: bool = False) -> dict:
     try:
         confidence = max(0.0, min(1.0, float(body.get("confidence") or 0)))
     except (TypeError, ValueError):
@@ -109,11 +137,15 @@ def _fill(answer: dict, body: dict, min_confidence: float) -> dict:
         category=_clean(body.get("category"), 60),
         confidence=confidence,
         reason=_clean(body.get("reason"), 240),
+        found_at=found_at(body.get("source_url")),
     )
     answer["known"] = bool(body.get("known") is True and answer["name"] and confidence >= min_confidence)
+    if need_page and not answer["found_at"]:
+        # A barcode answer has to come from a page that lists the code, never from memory alone.
+        answer["known"] = False
     if not answer["known"]:
         # Below the bar it's a guess, and guesses are never shown as answers.
-        answer.update(name="", brand="", size="", category="")
+        answer.update(name="", brand="", size="", category="", found_at="")
     return answer
 
 
@@ -136,6 +168,8 @@ def _recent_barcode_try(code: str) -> dict | None:
         return None
     if dt.datetime.now(dt.UTC) - rows[0]["asked_at"] > BARCODE_TRY_FRESH:
         return None
+    if "found_at" not in rows[0]["answer"]:
+        return None  # asked before Claude could search the web, so worth asking again
     answer = blank_answer(code, "barcode")
     answer.update(rows[0]["answer"])
     answer["cached"] = True
@@ -157,7 +191,7 @@ def by_barcode(code: str, client: httpx.Client) -> dict:
     if cached is not None:
         return cached
     body = _ask({"mode": "barcode", "barcode": code, "hints": _hints(code)}, client)
-    answer = _fill(blank_answer(code, "barcode"), body, settings.claude_min_confidence)
+    answer = _fill(blank_answer(code, "barcode"), body, settings.claude_min_confidence, need_page=True)
     _remember(code, "barcode", answer)
     return answer
 
@@ -217,6 +251,7 @@ def accept(code: str, body: Any) -> dict:
             raise BadAnswer("image must be a picture this server holds")
         image_id = candidate
     category = _clean(body.get("category"), 60)
+    host = found_at_host(body.get("found_at")) if source == SOURCE_BARCODE else ""
     result = lookup.empty_result(code)
     result.update(
         found=True,
@@ -226,7 +261,7 @@ def accept(code: str, body: Any) -> dict:
         categories=[category] if category else [],
         source=source,
         image=f"/images/{image_id}" if image_id else None,
-        credit=CREDIT,
+        credit=CREDIT_FOUND_AT.format(host=host) if host else CREDIT,
     )
     lookup._save(code, result, True)
     result["cached"] = False

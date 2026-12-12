@@ -582,13 +582,13 @@ private fun ClaudePanel(vm: MainViewModel, pending: NewItemState, onUse: (Claude
       ClaudeStep.ASKING_BARCODE, ClaudeStep.READING_PHOTO -> Row(verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         Text(
-          if (step == ClaudeStep.ASKING_BARCODE) "Asking Claude about this barcode…" else "Claude is reading the label…",
+          if (step == ClaudeStep.ASKING_BARCODE) "Claude is looking this barcode up online…" else "Claude is reading the label…",
           style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp),
         )
       }
       ClaudeStep.NEEDS_PHOTO -> {
         Text(
-          "Claude doesn't know this barcode. Take a photo of the front and Claude will read the label.",
+          "Claude couldn't find this barcode online. Take a photo of the front and Claude will read the label.",
           style = MaterialTheme.typography.bodySmall,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -605,6 +605,7 @@ private fun ClaudePanel(vm: MainViewModel, pending: NewItemState, onUse: (Claude
         listOfNotNull(a.brand, a.size).joinToString(", ").takeIf { it.isNotEmpty() }?.let {
           Text(it, style = MaterialTheme.typography.bodySmall)
         }
+        a.foundOn?.let { Text("Found on $it", style = MaterialTheme.typography.bodySmall, color = muted) }
         if (a.confidence < 0.85) {
           Text("Claude isn't fully sure, so check it before you save.", style = MaterialTheme.typography.bodySmall, color = muted)
         }

@@ -146,15 +146,31 @@ class LookupParserTest {
   @Test fun claudeBarcodeAnswer() {
     val a = LookupParser.parseClaude(
       JSONObject("""{"code":"0041196910759","mode":"barcode","known":true,"name":"Black Beans","brand":"Greenfield","size":"15 oz",
-        "category":"canned beans","confidence":0.92,"source":"Claude (barcode)","image":null}"""),
+        "category":"canned beans","confidence":0.92,"source":"Claude (barcode)","image":null,
+        "found_at":"https://www.upcitemdb.com/upc/0041196910759"}"""),
     )!!
     assertTrue(a.known)
+    assertEquals("https://www.upcitemdb.com/upc/0041196910759", a.foundAt)
+    assertEquals("upcitemdb.com", a.foundOn)
     assertEquals("Black Beans", a.name)
     assertEquals("Greenfield", a.brand)
     assertEquals("15 oz", a.size)
     assertEquals("canned", a.categoryId)
     assertFalse(a.fromPhoto)
     assertNull(a.image)
+  }
+
+  @Test fun claudeFoundAtKeepsOnlyPlainHttpsPages() {
+    fun found(url: String, known: Boolean = true, source: String = "Claude (barcode)") = LookupParser.parseClaude(
+      JSONObject().put("known", known).put("name", "Soap").put("source", source).put("found_at", url),
+    )!!.foundAt
+    assertEquals("https://barcodes.example/upc/1", found("https://barcodes.example/upc/1"))
+    assertNull(found("http://barcodes.example/upc/1"))
+    assertNull(found("javascript:alert(1)"))
+    assertNull(found("https://barcodes.example/upc/1?x=1"))
+    assertNull(found("https://user@barcodes.example/"))
+    assertNull(found("https://barcodes.example/upc/1", known = false))
+    assertNull(found("https://barcodes.example/upc/1", source = "Claude (photo)"))
   }
 
   @Test fun claudePhotoAnswerKeepsOnlyTheServersOwnPicture() {

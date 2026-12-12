@@ -198,6 +198,7 @@ class SyncManager(
       .put("category", category)
       .put("source", answer.source)
     answer.image?.let { body.put("image", it) }
+    answer.foundAt?.let { body.put("found_at", it) }
     client.acceptIdentified(serverForm(code), body)
   }
 

@@ -36,7 +36,13 @@ data class ClaudeAnswer(
   val source: String,
   /** The server's copy of the photo Claude read (`/images/<id>`), for photo answers. */
   val image: String?,
-)
+  /** For barcode answers, the https page Claude found the barcode listed on. */
+  val foundAt: String? = null,
+) {
+  /** The site [foundAt] is on, without a leading "www.", for showing as "Found on …". */
+  val foundOn: String?
+    get() = foundAt?.let { runCatching { java.net.URI(it).host }.getOrNull() }?.removePrefix("www.")?.takeIf { it.isNotEmpty() }
+}
 
 /** Which picture addresses the app will download: Open Food Facts' own image servers, over https. */
 object ImageUrls {
@@ -120,6 +126,7 @@ object LookupParser {
     val categoryText = text("category", 60)
     val image = text("image", 60).takeIf { Regex("^/images/[0-9a-f]{32}$").matches(it) }
     val confidence = o.optDouble("confidence", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 1.0) }
+    val foundAt = text("found_at", 300).takeIf { known && source == CLAUDE_BARCODE && FOUND_AT.matches(it) }
     return ClaudeAnswer(
       known = known,
       name = if (known) name else "",
@@ -131,8 +138,12 @@ object LookupParser {
       fromPhoto = source == CLAUDE_PHOTO,
       source = source,
       image = image,
+      foundAt = foundAt,
     )
   }
+
+  /** A plain https page address: a host name, then an optional path, nothing else. */
+  private val FOUND_AT = Regex("^https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}(/[A-Za-z0-9/._~%+-]*)?$")
 
   /** UPCitemdb `/prod/trial/lookup?upc=<code>`. */
   fun parseUpcItemDb(body: String): LookupResult? {

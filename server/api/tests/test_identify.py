@@ -2,6 +2,7 @@ import json
 
 import httpx
 import pytest
+from psycopg.types.json import Jsonb
 
 from conftest import png_bytes
 from pantry import db, identify, lookup
@@ -60,10 +61,34 @@ def test_barcode_guess_below_the_bar_is_never_shown(api, claude):
 def test_confident_barcode_answer_is_returned_not_saved(api, claude):
     _, answers = claude
     answers["barcode"] = {"known": True, "name": "Tomato Soup", "brand": "Acme", "size": "10 oz",
-                          "category": "Canned soup", "confidence": 0.95, "reason": "known code"}
+                          "category": "Canned soup", "confidence": 0.95, "reason": "listed on a barcode site",
+                          "source_url": "https://www.barcodes.example/upc/012345678905?ref=x#top"}
     body = api.post(f"/identify/{CODE}/barcode").json()
     assert body["known"] is True and body["name"] == "Tomato Soup" and body["source"] == "Claude (barcode)"
+    assert body["found_at"] == "https://www.barcodes.example/upc/012345678905"
     assert db.fetch_value("SELECT count(*) AS n FROM lookup_cache WHERE found", default=0) == 0
+
+
+def test_barcode_answer_without_a_page_is_never_shown(api, claude):
+    _, answers = claude
+    answers["barcode"] = {"known": True, "name": "Tomato Soup", "confidence": 0.95, "source_url": "http://x.example/a"}
+    body = api.post(f"/identify/{CODE}/barcode").json()
+    assert body["known"] is False and body["name"] == "" and body["found_at"] == ""
+
+
+@pytest.mark.parametrize("url", ["", "http://a.example/x", "javascript:alert(1)", "https://user:pw@a.example/",
+                                 "https://a.example:8443/x", "https://localhost/x", "https://10.0.0.1/x", 42])
+def test_found_at_keeps_only_plain_https_pages(url):
+    assert identify.found_at(url) == ""
+
+
+def test_old_barcode_tries_from_before_web_search_are_asked_again(api, claude):
+    sent, _ = claude
+    with db.connect() as conn:
+        conn.execute("INSERT INTO claude_tries (code, mode, answer, asked_at) VALUES (%s, 'barcode', %s, now())",
+                     (CODE, Jsonb({"known": False, "reason": "old"})))
+    body = api.post(f"/identify/{CODE}/barcode").json()
+    assert body["cached"] is False and len(sent) == 1
 
 
 def test_photo_is_kept_and_sent_small(api, claude):
@@ -83,10 +108,18 @@ def test_accept_saves_the_confirmed_answer_and_sources_never_overwrite_it(api, c
         "name": "Black Beans", "brand": "Greenfield", "size": "15 oz", "category": "Canned beans",
         "source": "Claude (photo)"}).json()
     assert accepted["found"] and accepted["source"] == "Claude (photo)" and accepted["categories"] == ["Canned beans"]
+    assert accepted["credit"] == "Identified by Claude, confirmed by you"
     looked = api.get(f"/lookup/{CODE}").json()
     assert looked["name"] == "Black Beans" and looked["can_identify"] is False
     refreshed = api.get(f"/lookup/{CODE}?refresh=true").json()
     assert refreshed["found"] and refreshed["name"] == "Black Beans"
+
+
+def test_accept_credits_the_page_a_barcode_answer_came_from(api, claude):
+    accepted = api.post(f"/identify/{CODE}/accept", json={
+        "name": "Tomato Soup", "source": "Claude (barcode)",
+        "found_at": "https://www.barcodes.example/upc/012345678905"}).json()
+    assert accepted["credit"] == "Identified by Claude from www.barcodes.example, confirmed by you"
 
 
 def test_accept_refuses_bad_answers(api, claude):
