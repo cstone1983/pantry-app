@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.cstone1983.pantry.MainActivity
@@ -37,6 +38,7 @@ class AppFlowTest {
         .mapNotNull { n ->
           (n.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
             ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString())?.takeIf { it.isNotBlank() }
+            ?.let { "$it @${n.boundsInRoot.top.toInt()}-${n.boundsInRoot.bottom.toInt()}" }
         }
       throw AssertionError("Never saw ${matcher.description}. On screen: $shown", e)
     }
@@ -108,7 +110,8 @@ class AppFlowTest {
     waitFor(hasText("Light or dark"))
 
     // Every item, searchable, and back out one screen at a time.
-    rule.onNodeWithText("All items").performClick()
+    // Robolectric's screen is short, so scroll each row into view before tapping it.
+    rule.onNodeWithText("All items").performScrollTo().performClick()
     waitFor(hasText("Name, brand or barcode"))
     waitFor(hasText("Cumin"))
     rule.onNode(hasSetTextAction()).performTextInput("zzz")
@@ -116,10 +119,11 @@ class AppFlowTest {
     rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     waitFor(hasText("Light or dark"))
 
-    rule.onNodeWithText("Places").performClick()
+    rule.onNodeWithText("Places").performScrollTo().performClick()
     waitFor(hasContentDescription("Move Spice drawer up"))
     rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-    rule.onNodeWithText("Family group").performClick()
+    waitFor(hasText("Light or dark"))
+    rule.onNodeWithText("Family group").performScrollTo().performClick()
     waitFor(hasText("Sign in to the household server in Settings first."))
   }
 
