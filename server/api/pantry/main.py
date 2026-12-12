@@ -154,6 +154,25 @@ async def identify_photo(code: str, file: UploadFile = File(...), user: User = D
         raise HTTPException(503, str(exc)) from None
 
 
+@app.post("/identify/item")
+async def identify_item(file: UploadFile = File(...), user: User = Depends(require_user)) -> dict:
+    """Ask Claude what's in a photo of something with no barcode. Nothing is saved but the photo,
+    kept for the item's picture; the app adds the item only when the owner saves it."""
+    data = await file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "Picture is too large (15 MB at most)")
+    try:
+        image_id = images.store(data, "own")
+    except ValueError:
+        raise HTTPException(400, "That file isn't a picture") from None
+    try:
+        return await run_in_threadpool(identify.by_item_photo, image_id, data, client())
+    except ValueError:
+        raise HTTPException(400, "That picture couldn't be read") from None
+    except identify.NotAvailable as exc:
+        raise HTTPException(503, str(exc)) from None
+
+
 @app.post("/identify/{code}/accept")
 async def identify_accept(code: str, request: Request, user: User = Depends(require_user)) -> dict:
     """The owner confirmed (and maybe corrected) Claude's answer: keep it as this barcode's product."""

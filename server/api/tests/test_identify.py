@@ -185,3 +185,42 @@ def test_not_set_up_answers_503(api, fake_web):
 def test_status_lists_claude(api, claude):
     names = [s["name"] for s in api.get("/status").json()["sources"]]
     assert "Claude" in names
+
+
+def test_photo_with_no_barcode_names_a_loose_item(api, claude):
+    sent, answers = claude
+    answers["item"] = {"known": True, "name": "Bananas", "brand": "", "size": "", "category": "Produce",
+                       "loose": True, "count": 6, "unit": "Each", "confidence": 0.93, "reason": "a bunch of bananas",
+                       "source_url": "https://ignored.example/x"}
+    body = api.post("/identify/item", files={"file": ("bananas.png", png_bytes(size=(1600, 1200)), "image/png")}).json()
+    assert body["known"] is True and body["name"] == "Bananas" and body["source"] == "Claude (photo)"
+    assert body["loose"] is True and body["count"] == 6 and body["unit"] == "each"
+    assert body["found_at"] == "" and body["code"] == "" and body["mode"] == "item"
+    assert body["image"].startswith("/images/") and api.get(body["image"]).status_code == 200
+    assert sent[-1]["mode"] == "item" and sent[-1]["barcode"] == "" and len(sent[-1]["image_b64"]) <= identify.MAX_PHOTO_B64
+    # Nothing is saved as a product and nothing is remembered: there's no barcode to keep it under.
+    assert db.fetch_value("SELECT count(*) AS n FROM lookup_cache", default=0) == 0
+    assert db.fetch_value("SELECT count(*) AS n FROM claude_tries", default=0) == 0
+
+
+def test_photo_with_no_barcode_that_claude_cant_tell_shows_nothing(api, claude):
+    _, answers = claude
+    answers["item"] = {"known": True, "name": "Something green", "loose": True, "count": 3, "unit": "each", "confidence": 0.2}
+    body = api.post("/identify/item", files={"file": ("blur.png", png_bytes(), "image/png")}).json()
+    assert body["known"] is False and body["name"] == "" and body["loose"] is False and body["count"] == 0
+    assert body["image"].startswith("/images/")
+
+
+def test_photo_with_no_barcode_keeps_odd_counts_in_range(api, claude):
+    _, answers = claude
+    answers["item"] = {"known": True, "name": "Grapes", "loose": "yes", "count": "lots", "unit": "bunch!", "confidence": 0.8}
+    body = api.post("/identify/item", files={"file": ("g.png", png_bytes(), "image/png")}).json()
+    assert body["known"] is True and body["loose"] is False and body["count"] == 0 and body["unit"] == "bunch"
+    answers["item"] = {"known": True, "name": "Peas", "count": 4000, "confidence": 0.8}
+    assert api.post("/identify/item", files={"file": ("p.png", png_bytes(), "image/png")}).json()["count"] == 99
+
+
+def test_photo_with_no_barcode_refuses_non_pictures_and_answers_503_when_off(api, claude, fake_web, monkeypatch):
+    assert api.post("/identify/item", files={"file": ("x.txt", b"not a picture", "text/plain")}).status_code == 400
+    monkeypatch.setattr(settings, "claude_hook_url", "")
+    assert api.post("/identify/item", files={"file": ("a.png", png_bytes(), "image/png")}).status_code == 503
