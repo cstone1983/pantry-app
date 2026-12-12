@@ -1,0 +1,8 @@
+[Unit]
+Description=Pantry encrypted database and picture backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=@DIR@/deploy/backup.sh

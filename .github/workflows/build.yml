@@ -6,8 +6,9 @@ name: Build check
 
 on:
   push:
-    paths-ignore: ["**.md"]
+    paths-ignore: ["**.md", "server/**", ".github/workflows/server.yml"]
   pull_request:
+    paths-ignore: ["server/**", ".github/workflows/server.yml"]
   workflow_dispatch:
 
 permissions:

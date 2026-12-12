@@ -1,0 +1,12 @@
+[Unit]
+Description=Limit the pantry ports: API to the tunnel host, key page to the home network
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/pantry-firewall
+
+[Install]
+WantedBy=docker.service multi-user.target

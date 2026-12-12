@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly pantry backup (15 minutes after Home Brain's)
+
+[Timer]
+OnCalendar=*-*-* 01:45:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,63 @@
+# Pantry household server: the API the phones reach through the tunnel (port 8090) and a
+# home-network-only page for lookup keys (port 8091). Runs next to Home Brain on homebrain,
+# with its own database, network and data folder; it shares nothing with Home Brain.
+name: pantry
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pantry
+      POSTGRES_USER: pantry
+      POSTGRES_PASSWORD: ${PANTRY_DB_PASSWORD:?set PANTRY_DB_PASSWORD in .env}
+    volumes:
+      - ${PANTRY_DATA_DIR:-/srv/pantry}/postgres:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pantry -d pantry"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+
+  api:
+    build: ./api
+    image: pantry-api:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: &api-env
+      PANTRY_DATABASE_URL: postgresql://pantry:${PANTRY_DB_PASSWORD}@db:5432/pantry
+      PANTRY_OIDC_ISSUER: ${PANTRY_OIDC_ISSUER:-}
+      PANTRY_OIDC_AUDIENCE: ${PANTRY_OIDC_AUDIENCE:-pantry-app}
+      PANTRY_ALLOWED_USERS: ${PANTRY_ALLOWED_USERS:-}
+      PANTRY_OFF_CONTACT: ${PANTRY_OFF_CONTACT:-}
+      PANTRY_SETUP_HOSTS: ${PANTRY_SETUP_HOSTS:-}
+    volumes:
+      - ${PANTRY_DATA_DIR:-/srv/pantry}/files:/data
+    ports:
+      - "${PANTRY_BIND:-127.0.0.1}:8090:8090"
+    networks: [internal, edge]
+    mem_limit: 384m
+
+  setup:
+    image: pantry-api:local
+    restart: unless-stopped
+    depends_on: [api]
+    command: ["uvicorn", "pantry.setup:app", "--host", "0.0.0.0", "--port", "8091", "--no-server-header", "--no-access-log"]
+    environment: *api-env
+    volumes:
+      - ${PANTRY_DATA_DIR:-/srv/pantry}/files:/data
+    ports:
+      - "${PANTRY_SETUP_BIND:-127.0.0.1}:8091:8091"
+    networks: [edge]
+    healthcheck:
+      disable: true
+    mem_limit: 128m
+
+networks:
+  internal:
+    internal: true
+  edge: {}

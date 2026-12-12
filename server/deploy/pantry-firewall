@@ -1,0 +1,22 @@
+#!/bin/sh
+# Pantry ports on this machine:
+#   8090 (API): only the auth/tunnel host may reach it, the way Home Brain's 8080 is set up.
+#   8091 (key page): the home network may reach it, but never the tunnel host, so it can't be
+#   put on the internet by mistake.
+# Docker's published ports skip the INPUT chain, so the rules live in DOCKER-USER.
+set -e
+TUNNEL_HOST=10.10.11.117
+iptables -N PANTRY-API 2>/dev/null || iptables -F PANTRY-API
+iptables -A PANTRY-API -s "$TUNNEL_HOST" -j RETURN
+iptables -A PANTRY-API -j DROP
+iptables -N PANTRY-SETUP 2>/dev/null || iptables -F PANTRY-SETUP
+iptables -A PANTRY-SETUP -s "$TUNNEL_HOST" -j DROP
+iptables -A PANTRY-SETUP -s 10.0.0.0/8 -j RETURN
+iptables -A PANTRY-SETUP -s 172.16.0.0/12 -j RETURN
+iptables -A PANTRY-SETUP -s 192.168.0.0/16 -j RETURN
+iptables -A PANTRY-SETUP -j DROP
+for rule in "8090 PANTRY-API" "8091 PANTRY-SETUP"; do
+  set -- $rule
+  iptables -C DOCKER-USER -i ens18 -p tcp -m conntrack --ctorigdstport "$1" --ctdir ORIGINAL -j "$2" 2>/dev/null \
+    || iptables -I DOCKER-USER -i ens18 -p tcp -m conntrack --ctorigdstport "$1" --ctdir ORIGINAL -j "$2"
+done
