@@ -1,15 +1,22 @@
 package io.github.cstone1983.pantry
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.cstone1983.pantry.domain.ThemeChoice
 import io.github.cstone1983.pantry.ui.MainViewModel
 import io.github.cstone1983.pantry.ui.PantryRoot
 import io.github.cstone1983.pantry.ui.PantryTheme
@@ -26,7 +33,18 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     startTab.value = tabFrom(intent)
     setContent {
-      PantryTheme { PantryRoot(vm, startTab.value) { startTab.value = null } }
+      val look by vm.look.collectAsStateWithLifecycle()
+      // Status and navigation bar icons follow the app's own light or dark choice.
+      val dark = when (look.theme) {
+        ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+        ThemeChoice.LIGHT -> false
+        ThemeChoice.DARK -> true
+      }
+      LaunchedEffect(dark) {
+        val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
+      }
+      PantryTheme(look.theme, look.textSize.scale) { PantryRoot(vm, startTab.value) { startTab.value = null } }
     }
     // While the app is open, pick up the household's changes now and then (only when signed in).
     lifecycleScope.launch {

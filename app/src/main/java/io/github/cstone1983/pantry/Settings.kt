@@ -2,6 +2,8 @@ package io.github.cstone1983.pantry
 
 import android.content.Context
 import io.github.cstone1983.pantry.domain.ScanMode
+import io.github.cstone1983.pantry.domain.TextSize
+import io.github.cstone1983.pantry.domain.ThemeChoice
 import io.github.cstone1983.pantry.sync.ServerAddress
 
 /** Small preferences kept on the phone. */
@@ -39,4 +41,26 @@ class Settings(context: Context) {
   var serverUrl: String
     get() = prefs.getString("serverUrl", null) ?: ServerAddress.DEFAULT
     set(v) = prefs.edit().putString("serverUrl", v).apply()
+
+  /** Where scans in Add and Put away mode put things; null: each item's usual place. */
+  var scanPlaceId: String?
+    get() = prefs.getString("scanPlaceId", null)
+    set(v) = prefs.edit().putString("scanPlaceId", v).apply()
+
+  var theme: ThemeChoice
+    get() = runCatching { ThemeChoice.valueOf(prefs.getString("theme", null) ?: "SYSTEM") }.getOrDefault(ThemeChoice.SYSTEM)
+    set(v) = prefs.edit().putString("theme", v.name).apply()
+
+  var textSize: TextSize
+    get() = runCatching { TextSize.valueOf(prefs.getString("textSize", null) ?: "STANDARD") }.getOrDefault(TextSize.STANDARD)
+    set(v) = prefs.edit().putString("textSize", v.name).apply()
+
+  /** The tab the app opens on (a Tab name); Stock when unset. */
+  var startTab: String
+    get() = prefs.getString("startTab", null) ?: "STOCK"
+    set(v) = prefs.edit().putString("startTab", v).apply()
+
+  /** Places added once by an app update, so removing one later sticks. */
+  fun placeAdded(name: String): Boolean = prefs.getBoolean("placeAdded:$name", false)
+  fun markPlaceAdded(name: String) = prefs.edit().putBoolean("placeAdded:$name", true).apply()
 }

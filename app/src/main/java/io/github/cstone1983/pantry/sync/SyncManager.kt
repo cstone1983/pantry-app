@@ -6,6 +6,7 @@ import io.github.cstone1983.pantry.data.PantryDatabase
 import io.github.cstone1983.pantry.data.PantryRepository
 import io.github.cstone1983.pantry.domain.Barcodes
 import io.github.cstone1983.pantry.domain.ClaudeAnswer
+import io.github.cstone1983.pantry.domain.Household
 import io.github.cstone1983.pantry.domain.LookupParser
 import io.github.cstone1983.pantry.domain.LookupResult
 import java.io.File
@@ -202,6 +203,15 @@ class SyncManager(
     client.acceptIdentified(serverForm(code), body)
   }
 
+  /** The family group, or a plain reason it couldn't be read. */
+  suspend fun household(): Result<Household> = runCatching { Household.parse(client.household()) }
+
+  suspend fun addMember(username: String, name: String): Result<Household> =
+    runCatching { Household.parse(client.addMember(username.trim(), name.trim())) }
+
+  suspend fun removeMember(username: String): Result<Household> =
+    runCatching { Household.parse(client.removeMember(username)) }
+
   private suspend fun uploadPhotos() {
     for ((productId, file) in repo.photosToUpload { images.exists(it) }) {
       val f = images.file(file) ?: continue
@@ -223,6 +233,9 @@ class SyncManager(
 
   private fun describe(counts: Map<String, Int>) =
     "${counts[SyncTables.PRODUCTS]} items, ${counts[SyncTables.BATCHES]} batches, ${counts[SyncTables.LIST_ITEMS]} list lines"
+
+  /** A failed server call in plain words. */
+  fun problemText(e: Throwable): String = if (e is Exception) explain(e) else "Something went wrong"
 
   private fun explain(e: Exception): String = when (e) {
     is NotSignedIn -> "Sign in to the household server"

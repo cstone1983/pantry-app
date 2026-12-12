@@ -20,11 +20,15 @@ import io.github.cstone1983.pantry.domain.Barcodes
 import io.github.cstone1983.pantry.domain.Categories
 import io.github.cstone1983.pantry.domain.ClaudeAnswer
 import io.github.cstone1983.pantry.domain.ExpiryChoice
+import io.github.cstone1983.pantry.domain.Household
 import io.github.cstone1983.pantry.domain.Level
+import io.github.cstone1983.pantry.domain.LocationKind
 import io.github.cstone1983.pantry.domain.LookupResult
 import io.github.cstone1983.pantry.domain.NewItemAction
 import io.github.cstone1983.pantry.domain.ScanMode
 import io.github.cstone1983.pantry.domain.ScanModes
+import io.github.cstone1983.pantry.domain.TextSize
+import io.github.cstone1983.pantry.domain.ThemeChoice
 import io.github.cstone1983.pantry.sync.ServerError
 import java.io.File
 import kotlinx.coroutines.Job
@@ -63,6 +67,12 @@ data class UiState(
 
   fun product(id: String?): ProductEntity? = products.firstOrNull { it.id == id }
 }
+
+/** The family group page: what the server last said, and whether a call is running. */
+data class FamilyState(val household: Household? = null, val busy: Boolean = false, val problem: String? = null)
+
+/** The design choices from Settings. */
+data class Look(val theme: ThemeChoice = ThemeChoice.SYSTEM, val textSize: TextSize = TextSize.STANDARD)
 
 /** A message under the screen, with Undo or "Add to list" when that makes sense. */
 data class UiMessage(val text: String, val undoEventId: Long? = null, val addToListProductId: String? = null)
@@ -173,6 +183,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
   private val _scanMode = MutableStateFlow(settings.scanMode)
   val scanMode: StateFlow<ScanMode> = _scanMode.asStateFlow()
+
+  /** Where Add and Put away scans go: a place id, or null for each item's usual place. */
+  private val _scanPlace = MutableStateFlow(settings.scanPlaceId)
+  val scanPlace: StateFlow<String?> = _scanPlace.asStateFlow()
+
+  private val _look = MutableStateFlow(Look(settings.theme, settings.textSize))
+  val look: StateFlow<Look> = _look.asStateFlow()
   private var onScanScreen = false
 
   /** A note on the Scan screen when the mode went back to "use up" by itself. */
@@ -187,6 +204,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   init {
     viewModelScope.launch {
       repo.seedIfEmpty()
+      addPlacesOnce()
       repo.restockAll()
     }
   }
@@ -251,7 +269,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   // ---- Places ----
 
   fun saveLocation(l: LocationEntity) = viewModelScope.launch { repo.saveLocation(l) }
-  fun deleteLocation(id: String) = viewModelScope.launch { repo.deleteLocation(id)?.let { say(it) } }
+  fun deleteLocation(id: String) = viewModelScope.launch {
+    val problem = repo.deleteLocation(id)
+    if (problem != null) say(problem) else if (_scanPlace.value == id) setScanPlace(null)
+  }
+  fun movePlace(id: String, up: Boolean) = viewModelScope.launch { repo.movePlace(id, up) }
+
+  /** Places an update adds once (asked for by name); taking one out later keeps it out. */
+  private suspend fun addPlacesOnce() {
+    for ((name, kind) in PLACES_ADDED_ONCE) {
+      if (settings.placeAdded(name)) continue
+      runCatching { repo.addPlaceIfMissing(name, kind) }.onSuccess { settings.markPlaceAdded(name) }
+    }
+  }
+
+  // ---- Look ----
+
+  fun setTheme(t: ThemeChoice) {
+    settings.theme = t
+    _look.value = _look.value.copy(theme = t)
+  }
+
+  fun setTextSize(t: TextSize) {
+    settings.textSize = t
+    _look.value = _look.value.copy(textSize = t)
+  }
 
   // ---- Scanning ----
 
@@ -260,6 +302,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     settings.scanMode = mode
     _modeNotice.value = null
   }
+
+  fun setScanPlace(id: String?) {
+    _scanPlace.value = id
+    settings.scanPlaceId = id
+  }
+
+  /** The scan place, if it's still a place (it may have been removed, here or on another phone). */
+  private fun scanPlaceNow(): String? = _scanPlace.value?.takeIf { id -> state.value.locations.any { it.id == id } }
 
   fun dismissModeNotice() {
     _modeNotice.value = null
@@ -280,6 +330,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val was = _scanMode.value
         _scanMode.value = mode
         settings.scanMode = mode
+        // The place goes back to each item's usual one too, so a later Add doesn't land in the spice drawer.
+        setScanPlace(null)
         _modeNotice.value = "Back to Use up after a while away (it was ${was.label})"
       }
       settings.scanLeftAt = 0
@@ -427,9 +479,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   private suspend fun actOn(p: ProductEntity, mode: ScanMode) {
     val r = runCatching {
       when (mode) {
-        ScanMode.ADD -> repo.addStock(p.id)
+        ScanMode.ADD -> repo.addStock(p.id, scanPlaceNow())
         ScanMode.USE -> repo.consume(p.id)
-        ScanMode.PUT_AWAY -> repo.putAwayScan(p.id)
+        ScanMode.PUT_AWAY -> repo.putAwayScan(p.id, locationId = scanPlaceNow())
         ScanMode.OPEN -> repo.open(p.id)
         ScanMode.TOSS -> repo.consume(p.id, tossed = true)
         ScanMode.LIST -> repo.addToList(p.name, p.id)
@@ -676,6 +728,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     say("Signed out. Everything stays on this phone.")
   }
 
+  // ---- Family group ----
+
+  private val _family = MutableStateFlow(FamilyState())
+  val family: StateFlow<FamilyState> = _family.asStateFlow()
+
+  fun loadFamily() = familyCall { sync.household() }
+
+  fun addFamilyMember(username: String, name: String) = familyCall(done = { "${name.ifBlank { username.trim() }} is in the family group" }) {
+    sync.addMember(username, name)
+  }
+
+  fun removeFamilyMember(username: String) = familyCall(done = { "$username is out of the family group" }) { sync.removeMember(username) }
+
+  private fun familyCall(done: (() -> String)? = null, call: suspend () -> Result<Household>) = viewModelScope.launch {
+    _family.value = _family.value.copy(busy = true)
+    call()
+      .onSuccess {
+        _family.value = FamilyState(household = it)
+        done?.let { d -> say(d()) }
+      }
+      .onFailure { _family.value = _family.value.copy(busy = false, problem = sync.problemText(it)) }
+  }
+
   /** Whether the server already has a pantry: null when it can't be reached. */
   suspend fun serverHasPantry(): Boolean? = sync.serverCounts()?.values?.any { it > 0 }
 
@@ -688,3 +763,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   suspend fun exportCsv(): String = repo.exportCsv()
   fun importBackup(text: String) = act { repo.importBackup(text) }
 }
+
+/** Places brought in by an update, added once if missing. */
+private val PLACES_ADDED_ONCE = listOf("Spice drawer" to LocationKind.PANTRY)

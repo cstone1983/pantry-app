@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Uploa
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
-from . import VERSION, db, identify, images, lookup, secrets, sync
+from . import VERSION, db, household, identify, images, lookup, secrets, sync
 from .auth import User, require_user
 from .config import settings
 
@@ -52,7 +52,7 @@ app = FastAPI(title="Pantry server", version=VERSION, lifespan=lifespan, docs_ur
 async def unhandled(request: Request, exc: Exception):
     log.error("error on %s %s\n%s", request.method, request.url.path, traceback.format_exc())
     # The full traceback goes to the signed-in owner only; strangers get a plain message.
-    if getattr(request.state, "user", None) is not None:
+    if getattr(getattr(request.state, "user", None), "owner", False):
         return PlainTextResponse(traceback.format_exc(), status_code=500)
     return JSONResponse({"detail": "Server error"}, status_code=500)
 
@@ -69,6 +69,42 @@ def health() -> dict:
 @app.get("/me")
 def me(user: User = Depends(require_user)) -> dict:
     return {"username": user.username}
+
+
+def require_owner(user: User = Depends(require_user)) -> User:
+    if not user.owner:
+        raise HTTPException(403, "Only the owner can change the family group")
+    return user
+
+
+@app.get("/household")
+def household_view(user: User = Depends(require_user)) -> dict:
+    """Who shares this house pantry. Everyone in it can see the list."""
+    return household.view(user.username)
+
+
+@app.post("/household/members")
+async def household_add(request: Request, user: User = Depends(require_owner)) -> dict:
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "Send JSON") from None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Send a JSON object")
+    try:
+        return household.add(str(body.get("username") or ""), str(body.get("name") or ""), user.username)
+    except household.BadMember as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.delete("/household/members/{username}")
+def household_remove(username: str, user: User = Depends(require_owner)) -> dict:
+    try:
+        return household.remove(username, user.username)
+    except household.BadMember as exc:
+        raise HTTPException(400, str(exc)) from None
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
 
 
 @app.get("/lookup/{code}")

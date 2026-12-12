@@ -56,6 +56,20 @@ class PantryRepositoryTest {
     assertEquals(listOf("Pantry", "Fridge", "Freezer"), repo.dao.locations().map { it.name })
   }
 
+  @Test fun aPlaceIsAddedOnceAtTheEnd() = runBlocking {
+    assertTrue(repo.addPlaceIfMissing("Spice drawer", LocationKind.PANTRY))
+    assertFalse(repo.addPlaceIfMissing("spice drawer ", LocationKind.PANTRY))
+    assertEquals(listOf("Pantry", "Fridge", "Freezer", "Spice drawer"), repo.dao.locations().map { it.name })
+  }
+
+  @Test fun placesMoveUpAndDown() = runBlocking {
+    repo.movePlace(freezer.id, up = true)
+    assertEquals(listOf("Pantry", "Freezer", "Fridge"), repo.dao.locations().map { it.name })
+    repo.movePlace(pantry.id, up = true) // already first: nothing changes
+    repo.movePlace(pantry.id, up = false)
+    assertEquals(listOf("Freezer", "Pantry", "Fridge"), repo.dao.locations().map { it.name })
+  }
+
   @Test fun productsAreFoundByNameAndRememberedBarcode() = runBlocking {
     val a = repo.createProduct("Milk", barcode = "036000291452")
     val b = repo.createProduct("  milk ")

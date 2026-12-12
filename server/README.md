@@ -22,6 +22,13 @@ If the source that knows the product has no photo, the next ones are asked for o
 downloaded once (public internet addresses only), stored as JPEG up to 1024 px and served at
 `/images/{id}`. Credits: Open Food Facts data is ODbL and its photos CC BY-SA.
 
+## Family group
+
+`PANTRY_ALLOWED_USERS` names the owners. An owner adds family members by their Authentik
+sign-in name from the app's Settings (`POST /household/members`, `DELETE /household/members/{name}`);
+they are kept in the database, so no restart is needed. Everyone in the group shares the same
+stock; only owners change the group. Each person still needs their own Authentik account.
+
 ## Shared stock
 
 Phones push numbered changes to `POST /sync/push` and read `GET /sync/pull?since=N`.

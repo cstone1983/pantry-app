@@ -31,3 +31,9 @@ sealed interface ExpiryChoice {
   /** A date the person picked, as an epoch day. */
   data class On(val epochDay: Long) : ExpiryChoice
 }
+
+/** Light or dark look, or whatever the phone is set to. */
+enum class ThemeChoice(val label: String) { SYSTEM("Match phone"), LIGHT("Light"), DARK("Dark") }
+
+/** How big the app's text is, on top of the phone's own text size. */
+enum class TextSize(val label: String, val scale: Float) { STANDARD("Standard", 1f), LARGE("Larger", 1.15f), LARGEST("Largest", 1.3f) }

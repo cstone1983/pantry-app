@@ -132,6 +132,12 @@ fun ScanMode.doing(): String = when (this) {
   ScanMode.LIST -> "Adding to the list"
 }
 
+/** The banner's second line when scans go to one chosen place. */
+fun ScanMode.placeHint(place: String): String = when (this) {
+  ScanMode.PUT_AWAY -> "Each scan adds 1 to $place and takes it off the list"
+  else -> "Each scan adds 1 to $place, with the usual date"
+}
+
 fun ScanMode.hint(): String = when (this) {
   ScanMode.ADD -> "Each scan adds 1, with the usual place and date"
   ScanMode.USE -> "Each scan uses 1 up. Opened packs go first."
@@ -153,6 +159,10 @@ fun ScanScreen(vm: MainViewModel, state: UiState) {
   val newItem by vm.newItem.collectAsStateWithLifecycle()
   val scans by vm.scans.collectAsStateWithLifecycle()
   val notice by vm.modeNotice.collectAsStateWithLifecycle()
+  val chosenPlace by vm.scanPlace.collectAsStateWithLifecycle()
+  // Add and Put away can send a run of scans to one place; the other modes don't put anything anywhere.
+  val placesApply = mode == ScanMode.ADD || mode == ScanMode.PUT_AWAY
+  val place = state.locations.firstOrNull { it.id == chosenPlace }
   var hasCamera by remember {
     mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
   }
@@ -191,6 +201,7 @@ fun ScanScreen(vm: MainViewModel, state: UiState) {
   val camera: @Composable (Modifier) -> Unit = { m ->
     CameraPanel(
       hasCamera = hasCamera, active = newItem == null, torch = torch, mode = mode,
+      placeName = if (placesApply) place?.name else null,
       onTorch = { torch = !torch }, onType = { typing = true },
       onAllow = { askCamera.launch(Manifest.permission.CAMERA) }, onCode = onCode, modifier = m,
     )
@@ -202,6 +213,7 @@ fun ScanScreen(vm: MainViewModel, state: UiState) {
       camera(Modifier.weight(1.15f).fillMaxHeight())
       Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
         ModePicker(mode, wrap = true) { vm.setScanMode(it) }
+        if (placesApply) PlacePicker(state, place?.id, wrap = true) { vm.setScanPlace(it) }
         notice?.let { ModeNotice(it) { vm.dismissModeNotice() } }
         if (mode == ScanMode.PUT_AWAY) DoneShoppingButton { doneShopping = true }
         ScanLog(vm, scans, max = 8)
@@ -211,6 +223,7 @@ fun ScanScreen(vm: MainViewModel, state: UiState) {
     Column(Modifier.fillMaxSize()) {
       camera(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp))
       ModePicker(mode, wrap = false) { vm.setScanMode(it) }
+      if (placesApply) PlacePicker(state, place?.id, wrap = false) { vm.setScanPlace(it) }
       notice?.let { ModeNotice(it) { vm.dismissModeNotice() } }
       if (mode == ScanMode.PUT_AWAY) DoneShoppingButton { doneShopping = true }
       ScanLog(vm, scans, max = 1)
@@ -219,7 +232,7 @@ fun ScanScreen(vm: MainViewModel, state: UiState) {
 
   if (typing) TypeBarcodeDialog(onDismiss = { typing = false }) { vm.onScanned(it); typing = false }
   if (doneShopping) DoneShoppingDialog(vm, state) { doneShopping = false }
-  newItem?.let { NewItemDialog(vm, state, it) }
+  newItem?.let { NewItemDialog(vm, state, it, startPlaceId = if (placesApply) place?.id else null) }
 }
 
 /** The camera in a rounded box, with the mode over it and the light and keyboard buttons. */
@@ -229,6 +242,7 @@ private fun CameraPanel(
   active: Boolean,
   torch: Boolean,
   mode: ScanMode,
+  placeName: String?,
   onTorch: () -> Unit,
   onType: () -> Unit,
   onAllow: () -> Unit,
@@ -253,7 +267,7 @@ private fun CameraPanel(
       OverlayButton(Icons.Filled.Keyboard, "Type a barcode", onType)
       if (hasCamera) OverlayButton(if (torch) Icons.Filled.FlashlightOff else Icons.Filled.FlashlightOn, "Light", onTorch)
     }
-    ModeBanner(mode, Modifier.align(Alignment.BottomStart).padding(12.dp))
+    ModeBanner(mode, placeName, Modifier.align(Alignment.BottomStart).padding(12.dp))
   }
 }
 
@@ -290,7 +304,7 @@ private fun Viewfinder(modifier: Modifier) {
 
 /** Says what a scan will do right now, over the camera picture. */
 @Composable
-private fun ModeBanner(mode: ScanMode, modifier: Modifier) {
+private fun ModeBanner(mode: ScanMode, placeName: String?, modifier: Modifier) {
   Row(
     modifier.background(Color(0xB810130F), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -299,8 +313,8 @@ private fun ModeBanner(mode: ScanMode, modifier: Modifier) {
       Icon(mode.icon(), null, tint = Color(0xFF10130F), modifier = Modifier.size(20.dp))
     }
     Column(Modifier.padding(start = 10.dp)) {
-      Text(mode.doing(), color = Color.White, style = MaterialTheme.typography.titleSmall)
-      Text(mode.hint(), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+      Text(mode.doing() + (placeName?.let { " to $it" } ?: ""), color = Color.White, style = MaterialTheme.typography.titleSmall)
+      Text(if (placeName != null) mode.placeHint(placeName) else mode.hint(), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
     }
   }
 }
@@ -321,6 +335,31 @@ private fun ModePicker(mode: ScanMode, wrap: Boolean, onPick: (ScanMode) -> Unit
       Modifier.fillMaxWidth().testTag("modes").horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) { ScanMode.entries.forEach { chip(it) } }
+  }
+}
+
+/**
+ * Where Add and Put away scans go: each item's usual place, or one place for a whole run (a bag
+ * of spices into the spice drawer). Goes back to the usual place with the mode, after time away.
+ */
+@Composable
+private fun PlacePicker(state: UiState, placeId: String?, wrap: Boolean, onPick: (String?) -> Unit) {
+  GroupLabel("Put in", modifier = Modifier.padding(top = 4.dp))
+  val chips: @Composable () -> Unit = {
+    PillChip(selected = placeId == null, onClick = { onPick(null) }, label = "Usual place")
+    state.locations.forEach { l -> PillChip(selected = placeId == l.id, onClick = { onPick(l.id) }, label = l.name) }
+  }
+  if (wrap) {
+    FlowRow(
+      Modifier.fillMaxWidth().testTag("places").padding(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) { chips() }
+  } else {
+    Row(
+      Modifier.fillMaxWidth().testTag("places").horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) { chips() }
   }
 }
 
@@ -633,11 +672,11 @@ private fun ClaudePanel(vm: MainViewModel, pending: NewItemState, onUse: (Claude
  * on the list, or just save it. The choice starts on what the scan mode suggests.
  */
 @Composable
-private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemState) {
+private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemState, startPlaceId: String?) {
   val found = pending.found
   var name by remember(pending.code) { mutableStateOf("") }
   var category by remember(pending.code) { mutableStateOf("other") }
-  var locationId by remember(pending.code) { mutableStateOf<String?>(null) }
+  var locationId by remember(pending.code) { mutableStateOf(startPlaceId) }
   var count by remember(pending.code) { mutableStateOf(1) }
   var expiry by remember(pending.code) { mutableStateOf<ExpiryChoice>(ExpiryChoice.Suggested) }
   var linking by remember(pending.code) { mutableStateOf(false) }

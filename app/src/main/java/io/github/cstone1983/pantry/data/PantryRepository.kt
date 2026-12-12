@@ -69,6 +69,29 @@ class PantryRepository(val db: PantryDatabase, private val clock: Clock = Clock.
 
   suspend fun saveLocation(l: LocationEntity) = dao.upsertLocation(l.copy(name = l.name.trim(), updatedAt = now()))
 
+  /**
+   * Adds a place at the end unless one by that name is already there. Returns whether it was
+   * added. Used for places an update brings in, so an existing one is never doubled.
+   */
+  suspend fun addPlaceIfMissing(name: String, kind: LocationKind): Boolean = db.withTransaction {
+    val places = dao.locations()
+    if (places.any { it.name.trim().equals(name.trim(), true) }) return@withTransaction false
+    val order = (places.maxOfOrNull { it.sortOrder } ?: -1) + 1
+    dao.upsertLocation(LocationEntity(name = name.trim(), kind = kind, sortOrder = order, updatedAt = now()))
+    true
+  }
+
+  /** Moves a place one step up (or down) in the order the app lists places. */
+  suspend fun movePlace(id: String, up: Boolean) = db.withTransaction {
+    val places = dao.locations().toMutableList()
+    val i = places.indexOfFirst { it.id == id }
+    val j = if (up) i - 1 else i + 1
+    if (i < 0 || j !in places.indices) return@withTransaction
+    places.add(j, places.removeAt(i))
+    val t = now()
+    places.forEachIndexed { n, l -> if (l.sortOrder != n) dao.upsertLocation(l.copy(sortOrder = n, updatedAt = t)) }
+  }
+
   /** Removes a place. Refused while stock is still in it, so nothing gets lost. */
   suspend fun deleteLocation(id: String): String? = db.withTransaction {
     if (dao.batches().any { it.locationId == id }) return@withTransaction "Move or use up what's in it first."

@@ -57,7 +57,7 @@ def configured(tmp_path, monkeypatch):
     db.init(DB_URL)
     with db.connect() as conn:
         conn.execute(
-            "TRUNCATE records, applied_ops, lookup_cache, source_usage, images, claude_tries;"
+            "TRUNCATE records, applied_ops, lookup_cache, source_usage, images, claude_tries, household_members;"
             " ALTER SEQUENCE change_seq RESTART WITH 1"
         )
     yield

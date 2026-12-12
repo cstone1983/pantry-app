@@ -15,6 +15,8 @@ from .config import settings
 class User:
     username: str
     subject: str
+    # Owners (PANTRY_ALLOWED_USERS) manage the family group; members only share the pantry.
+    owner: bool = True
 
 
 class _Keys:
@@ -72,9 +74,16 @@ def verify(token: str) -> User:
     except jwt.PyJWTError:
         raise HTTPException(401, "Not a valid sign-in token") from None
     username = str(claims.get("preferred_username") or "").strip()
-    if not username or username not in settings.allowed_users:
+    if not username:
         raise HTTPException(403, "This account isn't allowed to use the pantry server")
-    return User(username=username, subject=str(claims.get("sub") or ""))
+    if username in settings.allowed_users:
+        return User(username=username, subject=str(claims.get("sub") or ""), owner=True)
+    # Family members the owner added in the app.
+    from . import household
+
+    if household.is_member(username):
+        return User(username=username, subject=str(claims.get("sub") or ""), owner=False)
+    raise HTTPException(403, "This account isn't in the family group. Ask the owner to add it in Settings.")
 
 
 def require_user(request: Request) -> User:

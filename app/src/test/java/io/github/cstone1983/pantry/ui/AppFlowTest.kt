@@ -84,11 +84,52 @@ class AppFlowTest {
     waitFor(hasText("Freezer"))
     rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     rule.onNodeWithContentDescription("More").performClick()
-    rule.onNodeWithText("Settings and backup").performClick()
+    rule.onNodeWithText("Settings").performClick()
     waitFor(hasText("Save backup", substring = true))
     rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     rule.onNodeWithContentDescription("More").performClick()
     rule.onNodeWithText("Activity history").performClick()
     waitFor(hasText("Activity history"))
+  }
+
+  @Test fun settingsPage() {
+    waitFor(hasText("Show used up"))
+    // The new place asked for is there on a fresh install.
+    rule.onNodeWithContentDescription("Add by hand").performClick()
+    waitFor(hasText("Add to stock"))
+    rule.onNode(hasSetTextAction() and hasText("Item")).performTextInput("Cumin")
+    rule.onNode(hasText("Add") and hasClickAction()).performClick()
+    waitFor(hasContentDescription("Use 1"))
+
+    rule.onNodeWithContentDescription("Settings").performClick()
+    waitFor(hasText("Not signed in"))
+    waitFor(hasText("Family group"))
+    waitFor(hasText("Spice drawer", substring = true))
+    waitFor(hasText("Light or dark"))
+
+    // Every item, searchable, and back out one screen at a time.
+    rule.onNodeWithText("All items").performClick()
+    waitFor(hasText("Name, brand or barcode"))
+    waitFor(hasText("Cumin"))
+    rule.onNode(hasSetTextAction()).performTextInput("zzz")
+    waitFor(hasText("Nothing matches."))
+    rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    waitFor(hasText("Light or dark"))
+
+    rule.onNodeWithText("Places").performClick()
+    waitFor(hasContentDescription("Move Spice drawer up"))
+    rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    rule.onNodeWithText("Family group").performClick()
+    waitFor(hasText("Sign in to the household server in Settings first."))
+  }
+
+  @Test fun scanPagePicksAPlaceForAdding() {
+    waitFor(hasText("Show used up"))
+    tab("Scan")
+    waitFor(hasText("Add") and hasClickAction())
+    rule.onAllNodes(hasText("Add") and hasClickAction()).onFirst().performClick()
+    waitFor(hasText("Usual place"))
+    rule.onNode(hasText("Spice drawer") and hasClickAction()).performClick()
+    waitFor(hasText("Adding to Spice drawer"))
   }
 }

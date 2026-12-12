@@ -20,7 +20,10 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import io.github.cstone1983.pantry.R
+import io.github.cstone1983.pantry.domain.ThemeChoice
 
 /** Colours the Material scheme has no name for: date warnings, quiet fills and lines. */
 @Immutable
@@ -130,9 +133,17 @@ private val TidyShapes = Shapes(
  * rounded cards and Figtree. Wallpaper colours aren't used, so the app looks the same on every phone.
  */
 @Composable
-fun PantryTheme(content: @Composable () -> Unit) {
-  val dark = isSystemInDarkTheme()
-  CompositionLocalProvider(LocalPantryColors provides if (dark) DarkExtra else LightExtra) {
+fun PantryTheme(theme: ThemeChoice = ThemeChoice.SYSTEM, textScale: Float = 1f, content: @Composable () -> Unit) {
+  val dark = when (theme) {
+    ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+    ThemeChoice.LIGHT -> false
+    ThemeChoice.DARK -> true
+  }
+  val density = LocalDensity.current
+  CompositionLocalProvider(
+    LocalPantryColors provides if (dark) DarkExtra else LightExtra,
+    LocalDensity provides Density(density.density, density.fontScale * textScale),
+  ) {
     MaterialTheme(
       colorScheme = if (dark) DarkScheme else LightScheme,
       typography = TidyType,

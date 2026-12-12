@@ -78,6 +78,17 @@ class ServerClient(
     return body to "multipart/form-data; boundary=$boundary"
   }
 
+  /** Who shares the house pantry. */
+  suspend fun household(): JSONObject = json("GET", "/household")
+
+  /** Owner only: adds someone by their sign-in name (or renames them). */
+  suspend fun addMember(username: String, name: String): JSONObject =
+    json("POST", "/household/members", JSONObject().put("username", username).put("name", name))
+
+  /** Owner only: takes someone out of the family group. */
+  suspend fun removeMember(username: String): JSONObject =
+    json("DELETE", "/household/members/" + java.net.URLEncoder.encode(username, "UTF-8").replace("+", "%20"))
+
   override suspend fun push(device: String, ops: JSONArray): JSONObject =
     json("POST", "/sync/push", JSONObject().put("device", device).put("ops", ops))
 

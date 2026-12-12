@@ -71,6 +71,16 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (code, mode)
     );
     """,
+    # 3: the family group: people besides the owners who share the house pantry
+    """
+    CREATE TABLE IF NOT EXISTS household_members (
+        username text        PRIMARY KEY,
+        name     text,
+        added_by text,
+        added_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS household_members_lower ON household_members (lower(username));
+    """,
 ]
 
 _pool: ConnectionPool | None = None

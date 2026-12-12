@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -73,19 +74,24 @@ sealed interface Overlay {
   data object History : Overlay
   data object Places : Overlay
   data object Settings : Overlay
+  data object Items : Overlay
+  data object Family : Overlay
 }
 
 @Composable
 fun PantryRoot(vm: MainViewModel, startTab: Tab?, onStartTabUsed: () -> Unit) {
   val state by vm.state.collectAsStateWithLifecycle()
-  var tab by rememberSaveable { mutableStateOf(Tab.STOCK) }
-  var overlay by remember { mutableStateOf<Overlay?>(null) }
+  var tab by rememberSaveable { mutableStateOf(Tab.entries.firstOrNull { it.name == vm.settings.startTab } ?: Tab.STOCK) }
+  // Screens over the tabs, newest last: Back closes one at a time (Settings, then All items, then an item).
+  var overlays by remember { mutableStateOf(listOf<Overlay>()) }
+  val open: (Overlay) -> Unit = { overlays = overlays + it }
+  val close: () -> Unit = { overlays = overlays.dropLast(1) }
   val snackbar = remember { SnackbarHostState() }
 
   LaunchedEffect(startTab) {
     if (startTab != null) {
       tab = startTab
-      overlay = null
+      overlays = emptyList()
       onStartTabUsed()
     }
   }
@@ -117,8 +123,8 @@ fun PantryRoot(vm: MainViewModel, startTab: Tab?, onStartTabUsed: () -> Unit) {
     }
   }
 
-  BackHandler(enabled = overlay != null) { overlay = null }
-  BackHandler(enabled = overlay == null && tab != Tab.STOCK) { tab = Tab.STOCK }
+  BackHandler(enabled = overlays.isNotEmpty()) { close() }
+  BackHandler(enabled = overlays.isEmpty() && tab != Tab.STOCK) { tab = Tab.STOCK }
 
   // The open Fold (and tablets): tabs move to a rail down the side, and screens can sit side by side.
   val wide = LocalConfiguration.current.screenWidthDp >= WIDE_DP
@@ -130,7 +136,7 @@ fun PantryRoot(vm: MainViewModel, startTab: Tab?, onStartTabUsed: () -> Unit) {
     }
   }
 
-  val current = overlay
+  val current = overlays.lastOrNull()
   Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     if (wide && current == null) {
       NavigationRail(
@@ -169,18 +175,20 @@ fun PantryRoot(vm: MainViewModel, startTab: Tab?, onStartTabUsed: () -> Unit) {
       },
     ) { padding ->
       Column(Modifier.fillMaxSize().padding(padding)) {
-        if (current == null) MainHeader(tab, state, vm) { overlay = it }
+        if (current == null) MainHeader(tab, state, vm, open)
         Box(Modifier.fillMaxSize()) {
           when (current) {
-            is Overlay.Product -> ProductScreen(vm, state, current.id) { overlay = null }
-            Overlay.PutAway -> PutAwayScreen(vm, state) { overlay = null }
-            Overlay.History -> HistoryScreen(vm, state) { overlay = null }
-            Overlay.Places -> PlacesScreen(vm, state) { overlay = null }
-            Overlay.Settings -> SettingsScreen(vm) { overlay = null }
+            is Overlay.Product -> ProductScreen(vm, state, current.id, close)
+            Overlay.PutAway -> PutAwayScreen(vm, state, close)
+            Overlay.History -> HistoryScreen(vm, state, close)
+            Overlay.Places -> PlacesScreen(vm, state, close)
+            Overlay.Settings -> SettingsScreen(vm, state, open, close)
+            Overlay.Items -> ItemsScreen(vm, state, { open(Overlay.Product(it)) }, close)
+            Overlay.Family -> FamilyScreen(vm, close)
             null -> when (tab) {
-              Tab.STOCK -> StockScreen(vm, state) { overlay = Overlay.Product(it) }
-              Tab.SOON -> SoonScreen(vm, state) { overlay = Overlay.Product(it) }
-              Tab.LIST -> ListScreen(vm, state, onPutAway = { overlay = Overlay.PutAway })
+              Tab.STOCK -> StockScreen(vm, state) { open(Overlay.Product(it)) }
+              Tab.SOON -> SoonScreen(vm, state) { open(Overlay.Product(it)) }
+              Tab.LIST -> ListScreen(vm, state, onPutAway = { open(Overlay.PutAway) })
               Tab.SCAN -> ScanScreen(vm, state)
             }
           }
@@ -226,7 +234,10 @@ private fun MainHeader(tab: Tab, state: UiState, vm: MainViewModel, open: (Overl
     }
     Tab.SCAN -> "Point at a barcode"
   }
-  ScreenHeader(if (tab == Tab.LIST) "Shopping list" else tab.title, subtitle) { MoreMenu(open) }
+  ScreenHeader(if (tab == Tab.LIST) "Shopping list" else tab.title, subtitle) {
+    IconButton(onClick = { open(Overlay.Settings) }) { Icon(Icons.Filled.Settings, "Settings") }
+    MoreMenu(open)
+  }
 }
 
 @Composable
@@ -235,9 +246,10 @@ private fun MoreMenu(open: (Overlay) -> Unit) {
   Box {
     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-      DropdownMenuItem(text = { Text("Activity history") }, onClick = { menu = false; open(Overlay.History) })
+      DropdownMenuItem(text = { Text("All items") }, onClick = { menu = false; open(Overlay.Items) })
       DropdownMenuItem(text = { Text("Places") }, onClick = { menu = false; open(Overlay.Places) })
-      DropdownMenuItem(text = { Text("Settings and backup") }, onClick = { menu = false; open(Overlay.Settings) })
+      DropdownMenuItem(text = { Text("Activity history") }, onClick = { menu = false; open(Overlay.History) })
+      DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; open(Overlay.Settings) })
     }
   }
 }
