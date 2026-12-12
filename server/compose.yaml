@@ -35,6 +35,8 @@ services:
       PANTRY_ALLOWED_USERS: ${PANTRY_ALLOWED_USERS:-}
       PANTRY_OFF_CONTACT: ${PANTRY_OFF_CONTACT:-}
       PANTRY_SETUP_HOSTS: ${PANTRY_SETUP_HOSTS:-}
+      # Kroger calls a day; 0 keeps Kroger off even with keys saved.
+      PANTRY_KROGER_DAILY: ${PANTRY_KROGER_DAILY:-9000}
     volumes:
       - ${PANTRY_DATA_DIR:-/srv/pantry}/files:/data
     ports:
