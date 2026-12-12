@@ -1,0 +1,23 @@
+# Read-only service account for the family picker. Goes in Authentik's custom blueprints folder.
+# It can only view users. Copy its token from Authentik into the pantry key page, never into chat.
+version: 1
+metadata:
+  name: Pantry directory
+  labels:
+    blueprints.goauthentik.io/description: "Read-only service account so the pantry server can list users for the family picker. It can only view users. Its token goes into the pantry key page, never into chat."
+entries:
+  - model: authentik_core.user
+    identifiers: {username: pantry-directory}
+    attrs:
+      name: "Pantry (user list)"
+      type: service_account
+      path: service-accounts/pantry
+      permissions:
+        - authentik_core.view_user
+  - model: authentik_core.token
+    identifiers: {identifier: pantry-directory-api}
+    attrs:
+      user: !Find [authentik_core.user, [username, pantry-directory]]
+      intent: api
+      expiring: false
+      description: "Pantry server's read-only user list. Copy into the pantry key page; never into chat."

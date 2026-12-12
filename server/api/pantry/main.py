@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Uploa
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
-from . import VERSION, db, household, identify, images, lookup, secrets, sync
+from . import VERSION, db, directory, household, identify, images, lookup, secrets, sync
 from .auth import User, require_user
 from .config import settings
 
@@ -95,6 +95,16 @@ async def household_add(request: Request, user: User = Depends(require_owner)) -
         return household.add(str(body.get("username") or ""), str(body.get("name") or ""), user.username)
     except household.BadMember as exc:
         raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/household/people")
+def household_people(user: User = Depends(require_owner)) -> dict:
+    """People already in Authentik, for picking family members. Owner only; names only."""
+    try:
+        found = directory.people(client())
+    except directory.DirectoryUnavailable as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    return {"people": household.people(found, user.username)}
 
 
 @app.delete("/household/members/{username}")

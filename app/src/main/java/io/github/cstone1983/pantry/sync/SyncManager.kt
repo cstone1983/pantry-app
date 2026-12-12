@@ -209,6 +209,9 @@ class SyncManager(
   suspend fun addMember(username: String, name: String): Result<Household> =
     runCatching { Household.parse(client.addMember(username.trim(), name.trim())) }
 
+  /** The people on the sign-in server, for the owner's picker. */
+  suspend fun people(): Result<List<Household.Person>> = runCatching { Household.parsePeople(client.people()) }
+
   suspend fun removeMember(username: String): Result<Household> =
     runCatching { Household.parse(client.removeMember(username)) }
 

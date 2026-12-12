@@ -29,6 +29,13 @@ sign-in name from the app's Settings (`POST /household/members`, `DELETE /househ
 they are kept in the database, so no restart is needed. Everyone in the group shares the same
 stock; only owners change the group. Each person still needs their own Authentik account.
 
+To pick people instead of typing names, `GET /household/people` (owners only) lists the active
+people in Authentik, sign-in name and display name only, service accounts left out. It reads them
+with the token of a read-only service account, `pantry-directory`, which can only view users
+(blueprint `deploy/authentik-pantry-directory.yaml`, put in Authentik's custom blueprints folder).
+Copy its token `pantry-directory-api` from Authentik into the home-network key page; it is kept in
+the data folder's `secrets/`, never in `.env` or the repo.
+
 ## Shared stock
 
 Phones push numbered changes to `POST /sync/push` and read `GET /sync/pull?since=N`.

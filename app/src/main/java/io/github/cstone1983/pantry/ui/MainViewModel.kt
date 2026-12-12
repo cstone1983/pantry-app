@@ -71,6 +71,9 @@ data class UiState(
 /** The family group page: what the server last said, and whether a call is running. */
 data class FamilyState(val household: Household? = null, val busy: Boolean = false, val problem: String? = null)
 
+/** The add-someone picker: people on the sign-in server, or why they couldn't be listed. */
+data class PeopleState(val loading: Boolean = false, val people: List<Household.Person>? = null, val problem: String? = null)
+
 /** The design choices from Settings. */
 data class Look(val theme: ThemeChoice = ThemeChoice.SYSTEM, val textSize: TextSize = TextSize.STANDARD)
 
@@ -754,6 +757,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
   fun addFamilyMember(username: String, name: String) = familyCall(done = { "${name.ifBlank { username.trim() }} is in the family group" }) {
     sync.addMember(username, name)
+  }
+
+  private val _people = MutableStateFlow(PeopleState())
+  val people: StateFlow<PeopleState> = _people.asStateFlow()
+
+  /** Asks the server for the people on the sign-in server, each time the picker opens. */
+  fun loadPeople() = viewModelScope.launch {
+    _people.value = PeopleState(loading = true, people = _people.value.people)
+    sync.people()
+      .onSuccess { _people.value = PeopleState(people = it) }
+      .onFailure { _people.value = PeopleState(problem = sync.problemText(it)) }
   }
 
   fun removeFamilyMember(username: String) = familyCall(done = { "$username is out of the family group" }) { sync.removeMember(username) }

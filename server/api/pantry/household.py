@@ -91,3 +91,25 @@ def remove(username: str, by: str) -> dict:
     if not gone:
         raise LookupError(f"{username} isn't in the family group")
     return view(by)
+
+
+def people(found: list[dict], by: str) -> list[dict]:
+    """Authentik people with where they stand in the family group, for the owner's picker."""
+    member_names = {m.get("username", "").lower() for m in members()}
+    owners = {o.lower() for o in settings.allowed_users}
+    out = []
+    for p in found:
+        username = str(p.get("username") or "")
+        if not username or not _USERNAME.match(username):
+            continue
+        low = username.lower()
+        out.append(
+            {
+                "username": username,
+                "name": str(p.get("name") or ""),
+                "owner": low in owners,
+                "member": low in member_names,
+                "you": low == (by or "").lower(),
+            }
+        )
+    return out

@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
@@ -54,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -518,7 +522,7 @@ fun FamilyScreen(vm: MainViewModel, onBack: () -> Unit) {
             }
             Text(
               "Each person needs their own account on your sign-in server (Authentik), with access to the Pantry app. " +
-                "Add them here by that account's sign-in name, then they sign in from Settings on their phone.",
+                "Pick them from your Authentik people here, then they sign in from Settings on their phone.",
               style = MaterialTheme.typography.bodySmall, color = muted,
               modifier = Modifier.padding(horizontal = 24.dp),
             )
@@ -531,7 +535,11 @@ fun FamilyScreen(vm: MainViewModel, onBack: () -> Unit) {
     }
   }
 
-  if (adding) AddPersonDialog(onDismiss = { adding = false }) { user, name -> vm.addFamilyMember(user, name) }
+  if (adding) {
+    val people by vm.people.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.loadPeople() }
+    AddPersonDialog(people, onRetry = { vm.loadPeople() }, onDismiss = { adding = false }) { user, name -> vm.addFamilyMember(user, name) }
+  }
   removing?.let { m ->
     ConfirmDialog(
       "Take ${m.name.ifBlank { m.username }} out of the family group?",
@@ -555,25 +563,103 @@ private fun PersonRow(title: String, subtitle: String, onRemove: (() -> Unit)?) 
   }
 }
 
+/**
+ * Adding someone: pick from the people already on the sign-in server (Authentik), with a search
+ * box; or type a sign-in name when the list can't be read or they aren't there yet.
+ */
 @Composable
-private fun AddPersonDialog(onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
+private fun AddPersonDialog(
+  people: PeopleState,
+  onRetry: () -> Unit,
+  onDismiss: () -> Unit,
+  onAdd: (String, String) -> Unit,
+) {
+  var typing by remember { mutableStateOf(false) }
+  var query by remember { mutableStateOf("") }
+  var picked by remember { mutableStateOf<Household.Person?>(null) }
   var user by remember { mutableStateOf("") }
   var name by remember { mutableStateOf("") }
-  val ok = Household.validUsername(user)
+  val muted = MaterialTheme.colorScheme.onSurfaceVariant
+  val typedOk = Household.validUsername(user)
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("Add someone") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-          user, { user = it.trim() }, label = { Text("Sign-in name") }, singleLine = true,
-          supportingText = { Text("Their username on your sign-in server") },
-          isError = user.isNotEmpty() && !ok,
-        )
-        OutlinedTextField(name, { name = it }, label = { Text("Name to show (optional)") }, singleLine = true)
+        if (typing) {
+          OutlinedTextField(
+            user, { user = it.trim() }, label = { Text("Sign-in name") }, singleLine = true,
+            supportingText = { Text("Their username on your sign-in server") },
+            isError = user.isNotEmpty() && !typedOk,
+          )
+          OutlinedTextField(name, { name = it }, label = { Text("Name to show (optional)") }, singleLine = true)
+          TextButton(onClick = { typing = false }) { Text("Pick from your Authentik people") }
+        } else {
+          val list = people.people
+          when {
+            list == null && people.problem != null -> {
+              Text(people.problem, color = MaterialTheme.colorScheme.error)
+              TextButton(onClick = onRetry) { Text("Try again") }
+            }
+            list == null -> Text("Getting your Authentik people…", color = muted)
+            list.none { it.pickable } -> Text("Everyone on your sign-in server is already in the family group.", color = muted)
+            else -> {
+              OutlinedTextField(
+                query, { query = it }, label = { Text("Search people") }, singleLine = true,
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                modifier = Modifier.fillMaxWidth(),
+              )
+              val shown = Household.filterPeople(list, query)
+              if (shown.isEmpty()) Text("Nobody matches \"${query.trim()}\".", color = muted)
+              LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
+                items(shown, key = { it.username }) { p ->
+                  PickPersonRow(p, selected = picked?.username == p.username) { picked = p }
+                }
+              }
+            }
+          }
+          TextButton(onClick = { typing = true; picked = null }) { Text("Type a sign-in name instead") }
+        }
       }
     },
-    confirmButton = { TextButton(enabled = ok, onClick = { onAdd(user, name); onDismiss() }) { Text("Add") } },
+    confirmButton = {
+      val choice = picked
+      TextButton(
+        enabled = if (typing) typedOk else choice != null,
+        onClick = {
+          if (typing) onAdd(user, name) else if (choice != null) onAdd(choice.username, choice.name)
+          onDismiss()
+        },
+      ) { Text(if (!typing && choice != null) "Add ${choice.shown}" else "Add") }
+    },
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
   )
+}
+
+@Composable
+private fun PickPersonRow(p: Household.Person, selected: Boolean, onPick: () -> Unit) {
+  val muted = MaterialTheme.colorScheme.onSurfaceVariant
+  val status = when {
+    p.owner -> "Owner"
+    p.member -> "Already in the group"
+    else -> null
+  }
+  Row(
+    Modifier
+      .fillMaxWidth()
+      .background(if (selected) pantryColors.selected else Color.Transparent, RoundedCornerShape(8.dp))
+      .then(if (p.pickable) Modifier.clickable(onClickLabel = "Pick ${p.shown}", onClick = onPick) else Modifier)
+      .padding(horizontal = 8.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(Modifier.weight(1f)) {
+      Text(
+        p.shown, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        color = if (p.pickable) MaterialTheme.colorScheme.onSurface else muted,
+      )
+      val sub = listOfNotNull(p.username.takeIf { p.name.isNotBlank() }, status).joinToString(" · ")
+      if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (selected) Icon(Icons.Filled.Check, "Picked", tint = MaterialTheme.colorScheme.primary)
+  }
 }
