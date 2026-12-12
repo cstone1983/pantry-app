@@ -17,9 +17,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.cstone1983.pantry.MainActivity
-import io.github.cstone1983.pantry.PantryApp
-import androidx.test.core.app.ApplicationProvider
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,25 +29,25 @@ import org.robolectric.annotation.Config
 class AppFlowTest {
   @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
-  // Robolectric keeps files between tests: remove the database so the next test starts like a fresh
-  // install. It isn't closed first, because this test's screens may still be using it as they wind down.
-  @After fun freshDatabase() {
-    ApplicationProvider.getApplicationContext<PantryApp>().deleteDatabase("pantry.db")
-  }
+  private fun shown(): List<String> =
+    rule.onAllNodes(SemanticsMatcher("anything") { true }, useUnmergedTree = true)
+      .fetchSemanticsNodes()
+      .mapNotNull { n ->
+        (n.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+          ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString())?.takeIf { it.isNotBlank() }
+          ?.let { "$it @${n.boundsInRoot.top.toInt()}-${n.boundsInRoot.bottom.toInt()}" }
+      }
 
+  /** Waits up to 10 seconds of app time, moving the app's clock along, and says what came and went if it never shows. */
   private fun waitFor(matcher: SemanticsMatcher) {
-    try {
-      rule.waitUntilAtLeastOneExists(matcher, 10_000)
-    } catch (e: Throwable) {
-      val shown = rule.onAllNodes(SemanticsMatcher("anything") { true }, useUnmergedTree = true)
-        .fetchSemanticsNodes()
-        .mapNotNull { n ->
-          (n.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
-            ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString())?.takeIf { it.isNotBlank() }
-            ?.let { "$it @${n.boundsInRoot.top.toInt()}-${n.boundsInRoot.bottom.toInt()}" }
-        }
-      throw AssertionError("Never saw ${matcher.description}. On screen: $shown", e)
+    val seen = linkedSetOf<String>()
+    repeat(200) {
+      if (rule.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()) return
+      seen += shown().map { it.substringBefore(" @") }
+      rule.mainClock.advanceTimeBy(50)
+      Thread.sleep(30)
     }
+    throw AssertionError("Never saw ${matcher.description}. On screen: ${shown()}. Seen while waiting: $seen")
   }
 
   private fun tab(label: String) = rule.onAllNodes(hasText(label) and hasClickAction()).onFirst().performClick()
