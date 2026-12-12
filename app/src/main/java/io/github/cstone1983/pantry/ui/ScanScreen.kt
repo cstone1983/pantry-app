@@ -198,11 +198,14 @@ fun ScanScreen(vm: MainViewModel, state: UiState) {
       vm.onScanned(code)
     }
   }
+  // Produce, bulk food, leftovers: a photo instead of a barcode, for Claude to name.
+  val noBarcodePhoto = rememberPhotoActions(vm.images, onPicked = { vm.startNoBarcode(it, mode) }, onError = { vm.say(it) })
   val camera: @Composable (Modifier) -> Unit = { m ->
     CameraPanel(
       hasCamera = hasCamera, active = newItem == null, torch = torch, mode = mode,
       placeName = if (placesApply) place?.name else null,
       onTorch = { torch = !torch }, onType = { typing = true },
+      onNoBarcode = if (mode in NO_BARCODE_MODES) ({ noBarcodePhoto.takePhoto() }) else null,
       onAllow = { askCamera.launch(Manifest.permission.CAMERA) }, onCode = onCode, modifier = m,
     )
   }
@@ -245,6 +248,8 @@ private fun CameraPanel(
   placeName: String?,
   onTorch: () -> Unit,
   onType: () -> Unit,
+  /** Take a photo of something with no barcode; null in modes where that makes no sense. */
+  onNoBarcode: (() -> Unit)?,
   onAllow: () -> Unit,
   onCode: (String) -> Unit,
   modifier: Modifier,
@@ -261,6 +266,20 @@ private fun CameraPanel(
       ) {
         Text("The camera is needed to scan barcodes.", color = Color.White)
         Button(onClick = onAllow) { Text("Allow camera") }
+      }
+    }
+    if (onNoBarcode != null) {
+      Surface(
+        onClick = onNoBarcode,
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xB810130F),
+        contentColor = Color.White,
+        modifier = Modifier.align(Alignment.TopStart).padding(12.dp).height(44.dp).testTag("noBarcode"),
+      ) {
+        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+          Icon(Icons.Filled.CameraAlt, null, Modifier.size(18.dp))
+          Text("No barcode", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge)
+        }
       }
     }
     Row(Modifier.align(Alignment.TopEnd).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -605,6 +624,17 @@ private fun NewItemPicture(vm: MainViewModel, pending: NewItemState, category: S
   }
 }
 
+/** What Claude saw about a loose item, in a few words; null for packaged things. */
+internal fun looseText(a: ClaudeAnswer): String? {
+  if (!a.loose && a.count <= 1) return null
+  val counted = when {
+    a.count <= 0 -> null
+    a.unit == null || a.unit == "each" -> "${a.count} counted in the photo"
+    else -> "${a.count} ${a.unit}${if (a.count == 1) "" else "s"} counted in the photo"
+  }
+  return listOfNotNull(if (a.loose) "Sold loose" else null, counted).joinToString(", ").ifEmpty { null }
+}
+
 /**
  * Claude's part of the new-barcode window: asking, the request for a front photo, and Claude's
  * answer to accept or turn down. Accepting only fills the fields; the item saves with Save.
@@ -622,7 +652,11 @@ private fun ClaudePanel(vm: MainViewModel, pending: NewItemState, onUse: (Claude
       ClaudeStep.ASKING_BARCODE, ClaudeStep.READING_PHOTO -> Row(verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         Text(
-          if (step == ClaudeStep.ASKING_BARCODE) "Claude is looking this barcode up online…" else "Claude is reading the label…",
+          when {
+            step == ClaudeStep.ASKING_BARCODE -> "Claude is looking this barcode up online…"
+            pending.noBarcode -> "Claude is looking at your photo…"
+            else -> "Claude is reading the label…"
+          },
           style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp),
         )
       }
@@ -646,6 +680,7 @@ private fun ClaudePanel(vm: MainViewModel, pending: NewItemState, onUse: (Claude
           Text(it, style = MaterialTheme.typography.bodySmall)
         }
         a.foundOn?.let { Text("Found on $it", style = MaterialTheme.typography.bodySmall, color = muted) }
+        looseText(a)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
         if (a.confidence < 0.85) {
           Text("Claude isn't fully sure, so check it before you save.", style = MaterialTheme.typography.bodySmall, color = muted)
         }
@@ -659,7 +694,8 @@ private fun ClaudePanel(vm: MainViewModel, pending: NewItemState, onUse: (Claude
         style = MaterialTheme.typography.bodySmall, color = muted,
       )
       ClaudeStep.NOT_KNOWN -> Text(
-        "Claude couldn't tell what this is from the photo. Give it a name yourself.",
+        if (pending.noBarcode) "Claude couldn't tell what this is. Retake the photo closer, or give it a name yourself."
+        else "Claude couldn't tell what this is from the photo. Give it a name yourself.",
         style = MaterialTheme.typography.bodySmall, color = muted,
       )
       ClaudeStep.FAILED -> Text(pending.claudeProblem ?: "Couldn't reach Claude.", style = MaterialTheme.typography.bodySmall, color = muted)
@@ -673,7 +709,7 @@ private fun ClaudePanel(vm: MainViewModel, pending: NewItemState, onUse: (Claude
  * on the list, or just save it. The choice starts on what the scan mode suggests.
  */
 @Composable
-private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemState, startPlaceId: String?) {
+internal fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemState, startPlaceId: String?) {
   val found = pending.found
   var name by remember(pending.code) { mutableStateOf("") }
   var category by remember(pending.code) { mutableStateOf("other") }
@@ -686,6 +722,10 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
   var brand by remember(pending.code) { mutableStateOf("") }
   var size by remember(pending.code) { mutableStateOf("") }
   val usingClaude = pending.claude == ClaudeStep.USED
+  // A loose item (produce, bulk) is counted by the piece, so Claude's count and unit matter more than a size.
+  val loose = usingClaude && pending.claudeAnswer?.loose == true
+  val unit = pending.claudeAnswer?.takeIf { usingClaude }?.unit?.takeIf { it != "each" }
+  val known = if (pending.noBarcode) state.products.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } else null
   LaunchedEffect(found) {
     if (found != null && !filled) {
       filled = true
@@ -701,14 +741,20 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
 
   AlertDialog(
     onDismissRequest = { vm.dismissNewItem() },
-    title = { Text(if (linking) "Which item is this?" else "New barcode") },
+    title = { Text(if (linking) "Which item is this?" else if (pending.noBarcode) "No barcode" else "New barcode") },
     text = {
       Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(pending.code, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!pending.noBarcode) {
+          Text(pending.code, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (linking) {
           state.products.forEach { p -> TextButton(onClick = { vm.linkNewItem(p.id) }) { Text(p.name) } }
         } else {
           when {
+            pending.noBarcode -> if (pending.claude == ClaudeStep.OFF) Text(
+              "Give it a name. Sign in to the household server in Settings and Claude can name it from the photo.",
+              style = MaterialTheme.typography.bodySmall,
+            )
             pending.lookingUp -> Row(verticalAlignment = Alignment.CenterVertically) {
               CircularProgressIndicator(Modifier.padding(end = 8.dp))
               Text("Looking it up…")
@@ -724,13 +770,21 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
             brand = a.brand.orEmpty()
             size = a.size.orEmpty()
             category = a.categoryId
+            if (a.count > 0) count = a.count
           }, frontPhoto = frontPhoto)
-          if (!pending.lookingUp) NewItemPicture(vm, pending, category, photos)
+          // With no barcode, a new photo is a new question for Claude, not just a new picture.
+          if (!pending.lookingUp) NewItemPicture(vm, pending, category, if (pending.noBarcode) frontPhoto else photos)
           OutlinedTextField(
             name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
           )
-          if (usingClaude) {
+          known?.let {
+            Text(
+              "You already have ${it.name}. Saving adds to it.",
+              style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          if (usingClaude && !loose && known == null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               OutlinedTextField(brand, { brand = it }, label = { Text("Brand") }, singleLine = true, modifier = Modifier.weight(1f))
               OutlinedTextField(size, { size = it }, label = { Text("Size") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -751,7 +805,13 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
           when (action) {
             NewItemAction.STOCK -> {
               LocationPicker(state.locations, placeId, { locationId = it })
-              CountStepper(count, { count = it })
+              CountStepper(count, { count = it }, label = unit?.let { "How many (by the $it)" } ?: "How many")
+              if (loose) {
+                Text(
+                  "Count it the way you use it up: each piece, or a bag or bunch as 1.",
+                  style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
               ExpiryField(expiry, suggestedExpiry(category, kind, state.today), state.today) { expiry = it }
               if (pending.mode == ScanMode.PUT_AWAY) {
                 Text(
@@ -766,7 +826,7 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
               style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          if (state.products.isNotEmpty()) {
+          if (state.products.isNotEmpty() && known == null) {
             TextButton(onClick = { linking = true }) { Text("It's an item I already have") }
           }
         }

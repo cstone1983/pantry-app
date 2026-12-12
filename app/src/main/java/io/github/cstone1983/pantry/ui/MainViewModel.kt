@@ -95,10 +95,14 @@ enum class ClaudeStep {
   FAILED,
 }
 
-/** An unknown barcode waiting to be named. */
+/**
+ * An unknown barcode waiting to be named, or (with [noBarcode]) a photo of something that has no
+ * barcode at all, such as produce, bulk food or leftovers. Then [code] is empty.
+ */
 data class NewItemState(
   val code: String,
   val mode: ScanMode,
+  val noBarcode: Boolean = false,
   val lookingUp: Boolean = true,
   val found: LookupResult? = null,
   /** Open Food Facts' photo, once downloaded. Kept even after taking one's own, to switch back. */
@@ -133,6 +137,9 @@ data class ScanEntry(
   val offerList: Boolean = false,
   val undone: Boolean = false,
 )
+
+/** Scan modes that a photo with no barcode can follow; the others ("use up", "opened", "thrown out") need an item already known. */
+val NO_BARCODE_MODES = setOf(ScanMode.ADD, ScanMode.PUT_AWAY, ScanMode.LIST)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
   private val pantry = app as PantryApp
@@ -434,6 +441,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
    */
   fun identifyFromPhoto(uri: Uri) {
     val code = _newItem.value?.code ?: return
+    if (_newItem.value?.noBarcode == true && !pantry.sync.auth.signedIn.value) {
+      // Not signed in: Claude can't be asked, so a new photo is only the item's picture.
+      setNewItemPhoto(uri)
+      return
+    }
     viewModelScope.launch {
       val file = images.importUri(getApplication<Application>().contentResolver, uri)
       images.clearCaptures()
@@ -448,14 +460,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
       }
       if (before.own != file) before.own?.delete()
       _newItem.value = before.copy(own = file, useOwn = true, claude = ClaudeStep.READING_PHOTO, claudeAnswer = null, claudeProblem = null)
-      val answer = runCatching { pantry.sync.identifyByPhoto(code, file) }
-      val now = _newItem.value?.takeIf { it.code == code && it.claude == ClaudeStep.READING_PHOTO } ?: return@launch
-      val a = answer.getOrNull()
-      _newItem.value = when {
-        a == null -> now.copy(claude = ClaudeStep.FAILED, claudeProblem = claudeProblem(answer.exceptionOrNull()))
-        a.known -> now.copy(claude = ClaudeStep.ANSWERED, claudeAnswer = a)
-        else -> now.copy(claude = ClaudeStep.NOT_KNOWN, claudeAnswer = a)
-      }
+      askClaudeAboutPhoto(file)
     }
   }
 
@@ -463,6 +468,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     e is ServerError && e.status == 503 -> "Claude isn't available right now. Give it a name yourself."
     e is ServerError && e.status == 400 -> "Claude couldn't use that picture. Try another, or give it a name yourself."
     else -> "Couldn't reach Claude. Give it a name yourself."
+  }
+
+  /**
+   * Something with no barcode: the photo just taken becomes the item's picture, and Claude (when
+   * this phone is signed in to the household server) says what it is. Nothing saves until Save.
+   * From the Scan screen it follows the scan mode where that adds something; anywhere else it adds to stock.
+   */
+  fun startNoBarcode(uri: Uri, mode: ScanMode = ScanMode.ADD) {
+    if (_newItem.value != null) return
+    val start = if (mode in NO_BARCODE_MODES) mode else ScanMode.ADD
+    viewModelScope.launch {
+      val file = images.importUri(getApplication<Application>().contentResolver, uri)
+      images.clearCaptures()
+      if (file == null) {
+        say("Couldn't read that picture")
+        return@launch
+      }
+      if (_newItem.value != null) {
+        file.delete()
+        return@launch
+      }
+      val askClaude = pantry.sync.auth.signedIn.value
+      _newItem.value = NewItemState(
+        code = "", mode = start, noBarcode = true, lookingUp = false, own = file, useOwn = true,
+        claude = if (askClaude) ClaudeStep.READING_PHOTO else ClaudeStep.OFF,
+      )
+      if (askClaude) askClaudeAboutPhoto(file)
+    }
+  }
+
+  /** Sends [file] to Claude for the dialog that's open now, and shows what came back. */
+  private suspend fun askClaudeAboutPhoto(file: File) {
+    val pending = _newItem.value ?: return
+    val answer = runCatching {
+      if (pending.noBarcode) pantry.sync.identifyItemPhoto(file) else pantry.sync.identifyByPhoto(pending.code, file)
+    }
+    val now = _newItem.value?.takeIf { it.code == pending.code && it.noBarcode == pending.noBarcode && it.own == file && it.claude == ClaudeStep.READING_PHOTO } ?: return
+    val a = answer.getOrNull()
+    _newItem.value = when {
+      a == null -> now.copy(claude = ClaudeStep.FAILED, claudeProblem = claudeProblem(answer.exceptionOrNull()))
+      a.known -> now.copy(claude = ClaudeStep.ANSWERED, claudeAnswer = a)
+      else -> now.copy(claude = ClaudeStep.NOT_KNOWN, claudeAnswer = a)
+    }
   }
 
   /** The owner keeps Claude's answer; it still waits for their Save, and they can change it first. */
@@ -585,8 +633,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val claude = pending.claudeAnswer?.takeIf { pending.claude == ClaudeStep.USED }
         val b = if (claude != null) brand?.trim()?.ifEmpty { null } else found?.brand
         val sz = if (claude != null) size?.trim()?.ifEmpty { null } else found?.size
-        val p = repo.createProduct(name, category, brand = b, size = sz, barcode = pending.code)
-        if (claude != null) rememberClaudeAnswer(pending.code, claude, name, b, sz, category)
+        val p = repo.createProduct(name, category, brand = b, size = sz, barcode = pending.code.takeUnless { pending.noBarcode })
+        if (claude != null && !pending.noBarcode) rememberClaudeAnswer(pending.code, claude, name, b, sz, category)
         runCatching { attachPicture(p, pending) }
         val (result, mode) = when (action) {
           NewItemAction.STOCK ->
@@ -606,7 +654,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val pending = _newItem.value ?: return
     _newItem.value = null
     viewModelScope.launch {
-      repo.attachBarcode(pending.code, productId)
+      if (!pending.noBarcode) repo.attachBarcode(pending.code, productId)
       val p = repo.dao.product(productId) ?: return@launch
       // Only fill a gap: an item that has a picture keeps it.
       if (p.imageFile == null && p.imageSource != IMAGE_NONE) {

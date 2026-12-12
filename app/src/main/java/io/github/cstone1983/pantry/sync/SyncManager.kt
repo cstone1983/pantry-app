@@ -190,6 +190,12 @@ class SyncManager(
   suspend fun identifyByPhoto(code: String, photo: File): ClaudeAnswer =
     LookupParser.parseClaude(client.identifyPhoto(serverForm(code), photo)) ?: throw IOException("The server's answer wasn't readable")
 
+  /** Sends a photo of something with no barcode for Claude to name. Throws when the server or Claude can't be used. */
+  suspend fun identifyItemPhoto(photo: File): ClaudeAnswer {
+    if (!auth.signedIn.value) throw NotSignedIn()
+    return LookupParser.parseClaude(client.identifyItem(photo)) ?: throw IOException("The server's answer wasn't readable")
+  }
+
   /** Tells the server the owner kept Claude's answer (as they fixed it), so it knows the barcode next time. */
   suspend fun acceptIdentified(code: String, answer: ClaudeAnswer, name: String, brand: String?, size: String?, category: String) {
     val body = JSONObject()

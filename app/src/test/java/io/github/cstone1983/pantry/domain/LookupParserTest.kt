@@ -199,4 +199,28 @@ class LookupParserTest {
     assertFalse(LookupParser.parseClaude(JSONObject("""{"known":true,"name":"  ","source":"Claude (photo)"}"""))!!.known)
     assertNull(LookupParser.parseClaude(JSONObject("""{"known":true,"name":"Beans","source":"Open Food Facts"}""")))
   }
+
+  @Test fun claudeNoBarcodeAnswerKeepsLooseCountAndUnit() {
+    val a = LookupParser.parseClaude(
+      JSONObject("""{"code":"","mode":"item","known":true,"name":"Bananas","brand":"","size":"","category":"fruit",
+        "loose":true,"count":6,"unit":"Each","confidence":0.93,"source":"Claude (photo)","image":"/images/0123456789abcdef0123456789abcdef"}"""),
+    )!!
+    assertTrue(a.known)
+    assertTrue(a.loose)
+    assertEquals(6, a.count)
+    assertEquals("each", a.unit)
+    assertEquals("produce", a.categoryId)
+    // Odd values are cleaned up, and nothing is kept when Claude doesn't know.
+    val odd = LookupParser.parseClaude(
+      JSONObject("""{"known":true,"name":"Onions","loose":true,"count":4000,"unit":"bag!","source":"Claude (photo)"}"""),
+    )!!
+    assertEquals(99, odd.count)
+    assertEquals("bag", odd.unit)
+    val unknown = LookupParser.parseClaude(
+      JSONObject("""{"known":false,"name":"","loose":true,"count":3,"unit":"each","source":"Claude (photo)"}"""),
+    )!!
+    assertFalse(unknown.loose)
+    assertEquals(0, unknown.count)
+    assertNull(unknown.unit)
+  }
 }
