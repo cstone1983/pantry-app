@@ -562,11 +562,12 @@ private fun NewItemPicture(vm: MainViewModel, pending: NewItemState, category: S
         else -> ProductPicture(vm.images, null, category, 160.dp)
       }
     }
+    val pictureFrom = pending.found?.source ?: pending.claudeAnswer?.foundOn ?: "Open Food Facts"
     Text(
       when {
         pending.pictureIsOwn -> "Your photo"
-        pending.downloaded != null -> "Photo from Open Food Facts"
-        pending.fetchingPicture -> "Getting the photo from Open Food Facts…"
+        pending.downloaded != null -> "Photo from $pictureFrom"
+        pending.fetchingPicture -> "Getting the photo from $pictureFrom…"
         else -> "No photo found. Take one so it's easy to spot in your lists."
       },
       style = MaterialTheme.typography.bodySmall,

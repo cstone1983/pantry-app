@@ -69,6 +69,47 @@ def test_confident_barcode_answer_is_returned_not_saved(api, claude):
     assert db.fetch_value("SELECT count(*) AS n FROM lookup_cache WHERE found", default=0) == 0
 
 
+PAGE = "https://www.barcodes.example/upc/012345678905"
+PICTURE = "https://img.example/p/soup.jpg?w=450&h=450"
+
+
+def test_barcode_answer_keeps_the_picture_shown_on_its_page(api, claude, fake_web):
+    handlers, _ = fake_web
+    _, answers = claude
+    answers["barcode"] = {"known": True, "name": "Tomato Soup", "confidence": 0.9, "source_url": PAGE, "image_url": PICTURE}
+    handlers["www.barcodes.example"] = lambda r: httpx.Response(
+        200, text=f'<html><img src="{PICTURE.replace("&", "&amp;")}"></html>')
+    handlers["img.example"] = lambda r: httpx.Response(200, content=png_bytes(), headers={"content-type": "image/png"})
+    body = api.post(f"/identify/{CODE}/barcode").json()
+    assert body["known"] is True and body["image"].startswith("/images/")
+    assert api.get(body["image"]).status_code == 200
+    # Accepting it keeps the server's copy as the product's picture.
+    accepted = api.post(f"/identify/{CODE}/accept", json={
+        "name": "Tomato Soup", "source": "Claude (barcode)", "image": body["image"], "found_at": PAGE}).json()
+    assert accepted["image"] == body["image"]
+
+
+def test_barcode_picture_not_on_its_page_is_dropped(api, claude, fake_web):
+    handlers, _ = fake_web
+    _, answers = claude
+    answers["barcode"] = {"known": True, "name": "Tomato Soup", "confidence": 0.9, "source_url": PAGE, "image_url": PICTURE}
+    handlers["www.barcodes.example"] = lambda r: httpx.Response(200, text="<html>no pictures here</html>")
+    handlers["img.example"] = lambda r: httpx.Response(200, content=png_bytes(), headers={"content-type": "image/png"})
+    body = api.post(f"/identify/{CODE}/barcode").json()
+    assert body["known"] is True and body["image"] is None
+
+
+def test_barcode_picture_on_a_private_address_is_never_fetched(api, claude, fake_web):
+    handlers, calls = fake_web
+    _, answers = claude
+    inside = "https://internal.example.test/a.jpg"
+    answers["barcode"] = {"known": True, "name": "Tomato Soup", "confidence": 0.9, "source_url": PAGE, "image_url": inside}
+    handlers["www.barcodes.example"] = lambda r: httpx.Response(200, text=f'<img src="{inside}">')
+    body = api.post(f"/identify/{CODE}/barcode").json()
+    assert body["image"] is None
+    assert not any("internal.example.test" in str(c) for c in calls)
+
+
 def test_barcode_answer_without_a_page_is_never_shown(api, claude):
     _, answers = claude
     answers["barcode"] = {"known": True, "name": "Tomato Soup", "confidence": 0.95, "source_url": "http://x.example/a"}
