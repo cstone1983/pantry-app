@@ -108,8 +108,12 @@ class AppFlowTest {
     rule.onNode(hasSetTextAction() and hasText("Item")).performTextInput("Cumin")
     rule.onNode(hasText("Add") and hasClickAction()).performClick()
     waitFor(hasContentDescription("Use 1"))
-    // The "added" message sits over the bottom of the screen; let it go before tapping rows down there.
+    // Use it up again: Robolectric keeps the database between tests, and other tests expect an empty stock list.
     rule.waitUntilDoesNotExist(hasText("Undo"), 10_000)
+    rule.onNode(hasContentDescription("Use 1") and hasClickAction()).performClick()
+    waitFor(hasText("Used Cumin", substring = true))
+    // The message sits over the bottom of the screen; let it go before tapping rows down there.
+    rule.waitUntilDoesNotExist(hasText("Add to list"), 10_000)
 
     rule.onNodeWithContentDescription("Settings").performClick()
     waitFor(hasText("Not signed in"))
