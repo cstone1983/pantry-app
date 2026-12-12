@@ -13,7 +13,7 @@ def test_health_is_open_and_reports_ok():
 
 
 def test_signed_in_owner_gets_through(api):
-    assert api.get("/me").json() == {"username": "stonec"}
+    assert api.get("/me").json() == {"username": "owner"}
 
 
 def test_no_token_is_refused():

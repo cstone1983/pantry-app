@@ -19,7 +19,7 @@ from pantry.config import settings  # noqa: E402
 PRIVATE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
-def make_token(username="stonec", audience="pantry-app", issuer=ISSUER, expires_in=600):
+def make_token(username="owner", audience="pantry-app", issuer=ISSUER, expires_in=600):
     now = int(time.time())
     claims = {
         "iss": issuer,
@@ -37,7 +37,7 @@ def configured(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "database_url", DB_URL)
     monkeypatch.setattr(settings, "oidc_issuer", ISSUER)
     monkeypatch.setattr(settings, "oidc_audience", "pantry-app")
-    monkeypatch.setattr(settings, "allowed_users", ["stonec"])
+    monkeypatch.setattr(settings, "allowed_users", ["owner"])
     monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
     monkeypatch.setattr(settings, "off_contact", "owner@example.test")
     monkeypatch.setattr(settings, "setup_hosts", ["10.0.0.5:8091"])
