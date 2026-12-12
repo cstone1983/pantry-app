@@ -19,6 +19,13 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(_env(name, str(default)))
+    except ValueError:
+        return default
+
+
 def _env_list(name: str) -> list[str]:
     return [part.strip() for part in _env(name).split(",") if part.strip()]
 
@@ -34,6 +41,11 @@ class Settings:
     upcitemdb_daily: int = 90
     kroger_daily: int = 9000
     setup_hosts: list[str] = field(default_factory=list)
+    claude_hook_url: str = ""
+    claude_hook_key: str = ""
+    claude_daily: int = 50
+    claude_min_confidence: float = 0.85
+    claude_photo_min_confidence: float = 0.5
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -47,6 +59,11 @@ class Settings:
             upcitemdb_daily=_env_int("PANTRY_UPCITEMDB_DAILY", 90),
             kroger_daily=_env_int("PANTRY_KROGER_DAILY", 9000),
             setup_hosts=_env_list("PANTRY_SETUP_HOSTS"),
+            claude_hook_url=_env("PANTRY_CLAUDE_HOOK_URL"),
+            claude_hook_key=_env("PANTRY_CLAUDE_HOOK_KEY"),
+            claude_daily=_env_int("PANTRY_CLAUDE_DAILY", 50),
+            claude_min_confidence=_env_float("PANTRY_CLAUDE_MIN_CONFIDENCE", 0.85),
+            claude_photo_min_confidence=_env_float("PANTRY_CLAUDE_PHOTO_MIN_CONFIDENCE", 0.5),
         )
 
     @property

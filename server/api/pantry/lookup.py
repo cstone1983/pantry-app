@@ -384,6 +384,21 @@ def _save(code: str, result: dict, complete: bool) -> None:
         log.exception("could not cache lookup for %s", code)
 
 
+CONFIRMED_SOURCES = ("Claude (barcode)", "Claude (photo)")
+
+
+def _confirmed(code: str) -> dict | None:
+    """An answer the owner confirmed in the app. Sources that still miss never overwrite it."""
+    rows = db.fetch_all("SELECT result FROM lookup_cache WHERE code = %s AND found AND source = ANY(%s)",
+                        (code, list(CONFIRMED_SOURCES)))
+    if not rows or not isinstance(rows[0].get("result"), dict):
+        return None
+    result = empty_result(code)
+    result.update(rows[0]["result"])
+    result["cached"] = True
+    return result
+
+
 def lookup(code: str, client: httpx.Client, refresh: bool = False) -> dict:
     if not refresh:
         cached = _from_cache(code)
@@ -424,6 +439,10 @@ def lookup(code: str, client: httpx.Client, refresh: bool = False) -> dict:
                     result["credit"] = f"{result['credit']}; photo {source.credit}"
                 break
         # Found without a picture: let the next source try for one.
+    if not result["found"]:
+        confirmed = _confirmed(code)
+        if confirmed is not None:
+            return confirmed
     _save(code, result, complete)
     result["cached"] = False
     return result

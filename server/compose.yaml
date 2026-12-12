@@ -37,6 +37,10 @@ services:
       PANTRY_SETUP_HOSTS: ${PANTRY_SETUP_HOSTS:-}
       # Kroger calls a day; 0 keeps Kroger off even with keys saved.
       PANTRY_KROGER_DAILY: ${PANTRY_KROGER_DAILY:-9000}
+      # Claude through the owner's n8n web hook (subscription, no API key). Empty URL or 0 turns it off.
+      PANTRY_CLAUDE_HOOK_URL: ${PANTRY_CLAUDE_HOOK_URL:-}
+      PANTRY_CLAUDE_HOOK_KEY: ${PANTRY_CLAUDE_HOOK_KEY:-}
+      PANTRY_CLAUDE_DAILY: ${PANTRY_CLAUDE_DAILY:-50}
     volumes:
       - ${PANTRY_DATA_DIR:-/srv/pantry}/files:/data
     ports:

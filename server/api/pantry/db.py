@@ -61,6 +61,16 @@ MIGRATIONS: list[str] = [
         created_at   timestamptz NOT NULL DEFAULT now()
     );
     """,
+    # 2: what Claude said about barcodes no source knew (answers wait for the owner's OK)
+    """
+    CREATE TABLE IF NOT EXISTS claude_tries (
+        code     text        NOT NULL,
+        mode     text        NOT NULL,
+        answer   jsonb       NOT NULL DEFAULT '{}'::jsonb,
+        asked_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (code, mode)
+    );
+    """,
 ]
 
 _pool: ConnectionPool | None = None

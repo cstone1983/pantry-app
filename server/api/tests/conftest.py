@@ -45,6 +45,11 @@ def configured(tmp_path, monkeypatch):
     # Tests never resolve real hosts.
     monkeypatch.setattr(images, "_public_address", lambda host: host != "internal.example.test")
     lookup.source_state.clear()
+    from pantry import identify
+
+    identify.limit._calls.clear()
+    monkeypatch.setattr(settings, "claude_hook_url", "")
+    monkeypatch.setattr(settings, "claude_hook_key", "")
     for source in lookup.SOURCES:
         source.limit._calls.clear()
         if hasattr(source, "_token"):
@@ -52,7 +57,7 @@ def configured(tmp_path, monkeypatch):
     db.init(DB_URL)
     with db.connect() as conn:
         conn.execute(
-            "TRUNCATE records, applied_ops, lookup_cache, source_usage, images;"
+            "TRUNCATE records, applied_ops, lookup_cache, source_usage, images, claude_tries;"
             " ALTER SEQUENCE change_seq RESTART WITH 1"
         )
     yield
