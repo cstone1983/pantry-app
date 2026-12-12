@@ -17,6 +17,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.cstone1983.pantry.MainActivity
+import io.github.cstone1983.pantry.PantryApp
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +31,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class AppFlowTest {
   @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+  // Robolectric keeps files between tests: remove the database so the next test starts like a fresh
+  // install. It isn't closed first, because this test's screens may still be using it as they wind down.
+  @After fun freshDatabase() {
+    ApplicationProvider.getApplicationContext<PantryApp>().deleteDatabase("pantry.db")
+  }
 
   private fun waitFor(matcher: SemanticsMatcher) {
     try {
@@ -102,6 +111,8 @@ class AppFlowTest {
     rule.onNode(hasSetTextAction() and hasText("Item")).performTextInput("Cumin")
     rule.onNode(hasText("Add") and hasClickAction()).performClick()
     waitFor(hasContentDescription("Use 1"))
+    // The "added" message sits over the bottom of the screen; let it go before tapping rows down there.
+    rule.waitUntilDoesNotExist(hasText("Undo"), 10_000)
 
     rule.onNodeWithContentDescription("Settings").performClick()
     waitFor(hasText("Not signed in"))
