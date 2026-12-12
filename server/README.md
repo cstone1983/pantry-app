@@ -22,15 +22,25 @@ If the source that knows the product has no photo, the next ones are asked for o
 downloaded once (public internet addresses only), stored as JPEG up to 1024 px and served at
 `/images/{id}`. Credits: Open Food Facts data is ODbL and its photos CC BY-SA.
 
-## Family group
+## Pantries and family groups
 
-`PANTRY_ALLOWED_USERS` names the owners. An owner adds family members by their Authentik
-sign-in name from the app's Settings (`POST /household/members`, `DELETE /household/members/{name}`);
-they are kept in the database, so no restart is needed. Everyone in the group shares the same
-stock; only owners change the group. Each person still needs their own Authentik account.
+Anyone who can sign in to the server through Authentik gets a pantry. `PANTRY_ALLOWED_USERS` names
+the owners of the house pantry (`house`); everyone else starts with an empty pantry of their own
+(`u:<sign-in name>`) and owns its family group. An owner adds people by their Authentik sign-in
+name from the app's Settings (`POST /household/members`, `DELETE /household/members/{name}`); they
+are kept in the database, so no restart is needed. Everyone in a group shares that group's
+stock, and only its owners change the group.
+
+When someone joins a group, the stock of their own pantry moves into the group's: places with the
+same name are folded together, and nothing already in the group changes. Someone taken out of a
+group goes back to an empty pantry of their own; what they added stays with the group. A person
+can be in one group only, and someone whose own group has people in it can't join another until
+they remove them. `GET /me` names the pantry an account uses; a phone that still holds another
+one gets 409 on push, or sees the new name on pull, and takes the new pantry in whole.
 
 To pick people instead of typing names, `GET /household/people` (owners only) lists the active
-people in Authentik, sign-in name and display name only, service accounts left out. It reads them
+people in Authentik, sign-in name and display name only, service accounts and the built-in
+`akadmin` left out; people already in another group are marked `elsewhere`. It reads them
 with the token of a read-only service account, `pantry-directory`, which can only view users
 (blueprint `deploy/authentik-pantry-directory.yaml`, put in Authentik's custom blueprints folder).
 Copy its token `pantry-directory-api` from Authentik into the home-network key page; it is kept in

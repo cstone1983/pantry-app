@@ -18,6 +18,8 @@ from .config import settings
 
 log = logging.getLogger("pantry.directory")
 
+BUILT_IN = {"akadmin"}
+
 # Kinds of Authentik account a person signs in with; service accounts are left out.
 PEOPLE_TYPES = {"internal", "external"}
 MAX_PAGES = 20
@@ -110,6 +112,9 @@ def people(client: httpx.Client) -> list[dict]:
             if not username or row.get("is_active") is False:
                 continue
             if str(row.get("type") or "internal") not in PEOPLE_TYPES:
+                continue
+            # Authentik's own setup account (akadmin, "authentik Default Admin") isn't a person.
+            if username.lower() in BUILT_IN:
                 continue
             found[username.lower()] = {"username": username, "name": str(row.get("name") or "").strip()[:80]}
         # Follow Authentik's page numbers, never an address from the answer.

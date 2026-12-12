@@ -98,8 +98,8 @@ class ServerClient(
   suspend fun removeMember(username: String): JSONObject =
     json("DELETE", "/household/members/" + java.net.URLEncoder.encode(username, "UTF-8").replace("+", "%20"))
 
-  override suspend fun push(device: String, ops: JSONArray): JSONObject =
-    json("POST", "/sync/push", JSONObject().put("device", device).put("ops", ops))
+  override suspend fun push(device: String, ops: JSONArray, pantry: String?): JSONObject =
+    json("POST", "/sync/push", JSONObject().put("device", device).put("ops", ops).apply { if (pantry != null) put("pantry", pantry) })
 
   override suspend fun pull(since: Long, limit: Int): JSONObject = json("GET", "/sync/pull?since=$since&limit=$limit")
 

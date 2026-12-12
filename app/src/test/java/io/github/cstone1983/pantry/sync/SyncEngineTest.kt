@@ -34,7 +34,11 @@ class FakeServer : SyncApi {
   var dropNextAnswer = false
   var pushes = 0
 
-  override suspend fun push(device: String, ops: JSONArray): JSONObject {
+  /** The pantry the signed-in account uses, as the server names it; null for a server from before pantries. */
+  var pantry: String? = null
+
+  override suspend fun push(device: String, ops: JSONArray, pantry: String?): JSONObject {
+    if (this.pantry != null && pantry != null && pantry != this.pantry) throw ServerError(409, "This account now uses another pantry")
     pushes++
     var n = 0
     for (i in 0 until ops.length()) {
@@ -73,7 +77,13 @@ class FakeServer : SyncApi {
       )
     }
     return JSONObject().put("records", out).put("next", page.lastOrNull()?.value?.seq ?: since)
-      .put("more", rows.size > limit).put("latest", seq)
+      .put("more", rows.size > limit).put("latest", seq).apply { pantry?.let { put("pantry", it) } }
+  }
+
+  /** Copies a row under a new id with an old change number, like a row of another pantry a phone never saw. */
+  fun copyAsOld(table: String, name: String, newId: String, newName: String, oldSeq: Long) {
+    val from = records.entries.first { it.key.first == table && it.value.fields.optString("name") == name }.value
+    records[table to newId] = Rec(JSONObject(from.fields.toString()).put("name", newName), false, oldSeq)
   }
 
   override suspend fun counts(): JSONObject {
@@ -251,5 +261,42 @@ class SyncEngineTest {
     a.engine.sync()
     a.engine.sync()
     assertEquals(before, server.pushes)
+  }
+
+  @Test fun aPhoneWhoseAccountMovedPantryStartsOverWithTheNewOne() = runBlocking {
+    server.pantry = "u:kid"
+    val a = startWithA()
+    // The account joins a family group: the group's pantry has a row this phone never saw.
+    server.copyAsOld(SyncTables.LIST_ITEMS, "Eggs", "group-bread", "Bread", oldSeq = 1)
+    server.pantry = "house"
+    a.repo.addToList("Milk") // goes up first, and the server turns it away
+    val report = a.engine.sync()
+    assertTrue(report.pantryChanged)
+    assertTrue("Bread" in a.dao.listItems().map { it.name })
+    assertEquals(a.engine.localCounts(), a.engine.serverCounts())
+    // From now on it syncs normally with the new pantry.
+    a.repo.addToList("Butter")
+    assertFalse(a.engine.sync().pantryChanged)
+    assertEquals(a.engine.localCounts(), a.engine.serverCounts())
+  }
+
+  @Test fun aPhoneWithNothingToSendNoticesTheNewPantryWhenItReads() = runBlocking {
+    server.pantry = "u:kid"
+    val a = startWithA()
+    server.copyAsOld(SyncTables.LIST_ITEMS, "Eggs", "group-bread", "Bread", oldSeq = 1)
+    server.pantry = "house"
+    assertTrue(a.engine.sync().pantryChanged)
+    assertTrue("Bread" in a.dao.listItems().map { it.name })
+  }
+
+  @Test fun aPhoneFromBeforePantriesJustLearnsItsPantry() = runBlocking {
+    val a = startWithA() // the server named no pantry
+    server.pantry = "house"
+    a.repo.addToList("Milk")
+    val report = a.engine.sync()
+    assertFalse(report.pantryChanged)
+    assertEquals(setOf("Eggs", "Milk"), a.dao.listItems().map { it.name }.toSet())
+    a.repo.addToList("Butter")
+    assertFalse(a.engine.sync().pantryChanged)
   }
 }

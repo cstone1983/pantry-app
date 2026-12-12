@@ -13,7 +13,7 @@ def test_health_is_open_and_reports_ok():
 
 
 def test_signed_in_owner_gets_through(api):
-    assert api.get("/me").json() == {"username": "owner"}
+    assert api.get("/me").json() == {"username": "owner", "pantry": "house", "owner": True}
 
 
 def test_no_token_is_refused():
@@ -27,7 +27,7 @@ def test_bad_tokens_are_refused():
         "expired": (make_token(expires_in=-3600), 401),
         "other app": (make_token(audience="homebrain-app"), 401),
         "other issuer": (make_token(issuer="https://evil.example.test/"), 401),
-        "other person": (make_token(username="guest"), 403),
+        "no sign-in name": (make_token(username=""), 403),
         "garbage": ("not-a-token", 401),
     }
     with TestClient(main.app) as c:

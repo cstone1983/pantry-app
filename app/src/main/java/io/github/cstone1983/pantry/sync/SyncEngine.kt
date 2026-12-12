@@ -13,10 +13,17 @@ import org.json.JSONObject
 
 /** The household server's sync calls. [ServerClient] is the real one; tests use a fake. */
 interface SyncApi {
-  /** Sends changes; each op is applied at most once per device. Returns `{applied, skipped, seq}`. */
-  suspend fun push(device: String, ops: JSONArray): JSONObject
+  /**
+   * Sends changes; each op is applied at most once per device. Returns `{applied, skipped, seq}`.
+   * [pantry] is the pantry this phone holds, when it knows; the server refuses (409) when the
+   * account now uses another one.
+   */
+  suspend fun push(device: String, ops: JSONArray, pantry: String?): JSONObject
 
-  /** Rows changed after [since]: `{records: [{table, id, fields, deleted, seq}], next, more, latest}`. */
+  /**
+   * Rows changed after [since]: `{records: [{table, id, fields, deleted, seq}], next, more, latest, pantry}`.
+   * `pantry` names the pantry the signed-in account uses.
+   */
   suspend fun pull(since: Long, limit: Int): JSONObject
 
   /** How many live rows each table has: `{locations: 3, ...}`. */
@@ -27,6 +34,8 @@ interface SyncApi {
 data class SyncReport(
   val sent: Int = 0,
   val received: Int = 0,
+  /** The account now uses another pantry (added to or taken out of a family group), so this phone took that one in. */
+  val pantryChanged: Boolean = false,
   /** Items whose picture changed elsewhere, to fetch for this phone. */
   val picturesToFetch: List<String> = emptyList(),
   /** Picture files that no item uses any more on this phone. */
@@ -88,15 +97,19 @@ class SyncEngine(
    * Swaps this phone's pantry for the household's. Everything is fetched first, so a dropped
    * connection leaves the phone as it was. The caller saves a backup before this.
    */
-  suspend fun replaceWithServer(): SyncReport = mutex.withLock {
+  suspend fun replaceWithServer(): SyncReport = mutex.withLock { replaceLocked() }
+
+  private suspend fun replaceLocked(): SyncReport {
     val records = ArrayList<JSONObject>()
     var since = 0L
     var latest = 0L
+    var pantry: String? = null
     while (true) {
       val page = api.pull(since, pageSize)
       val got = page.optJSONArray("records") ?: JSONArray()
       for (i in 0 until got.length()) records += got.getJSONObject(i)
       latest = maxOf(latest, page.optLong("latest"))
+      if (pantry == null) pantry = page.optString("pantry").ifBlank { null }
       val next = page.optLong("next", since)
       if (!page.optBoolean("more") || next <= since) break
       since = next
@@ -125,22 +138,32 @@ class SyncEngine(
       }
       sync.put(LAST_SEQ, latest.toString())
       sync.put(JOINED, "1")
+      if (pantry != null) sync.put(PANTRY, pantry) else sync.remove(PANTRY)
     }
-    SyncReport(received = records.size, picturesToFetch = pictures, filesToDelete = files)
+    return SyncReport(received = records.size, picturesToFetch = pictures, filesToDelete = files)
   }
 
   /** Sends this phone's changes, then takes in everyone else's. */
   suspend fun sync(): SyncReport = mutex.withLock {
     check(isJoined()) { "This phone isn't using the household server yet" }
     val device = deviceId()
-    var sent = sendOutbox(device)
-    // Send in parts so one request stays small; each part shrinks what is left.
-    for (part in 0 until MAX_PARTS) {
-      if (!prepareOutbox()) break
-      sent += sendOutbox(device)
+    try {
+      var sent = sendOutbox(device)
+      // Send in parts so one request stays small; each part shrinks what is left.
+      for (part in 0 until MAX_PARTS) {
+        if (!prepareOutbox()) break
+        sent += sendOutbox(device)
+      }
+      pull().copy(sent = sent)
+    } catch (e: PantryChanged) {
+      // This account now uses another pantry: start over with it. Its stock already moved on the
+      // server, so only changes not yet sent from here are left behind.
+      replaceLocked().copy(pantryChanged = true)
     }
-    pull().let { it.copy(sent = sent) }
   }
+
+  /** The account now uses a pantry other than the one this phone holds. */
+  private class PantryChanged : Exception()
 
   /** Works out what changed here into the outbox. False when nothing did. */
   private suspend fun prepareOutbox(): Boolean = db.withTransaction {
@@ -213,7 +236,12 @@ class SyncEngine(
       val part = JSONArray()
       val end = minOf(ops.length(), i + MAX_OPS)
       for (j in i until end) part.put(ops.get(j))
-      api.push(device, part)
+      try {
+        api.push(device, part, sync.get(PANTRY))
+      } catch (e: ServerError) {
+        if (e.status == 409) throw PantryChanged()
+        throw e
+      }
       i = end
     }
     val shadows = box.optJSONArray("shadows") ?: JSONArray()
@@ -236,6 +264,11 @@ class SyncEngine(
     val files = ArrayList<String>()
     while (true) {
       val page = api.pull(since, pageSize)
+      val pantry = page.optString("pantry").ifBlank { null }
+      if (pantry != null) {
+        val held = sync.get(PANTRY)
+        if (held == null) sync.put(PANTRY, pantry) else if (held != pantry) throw PantryChanged()
+      }
       val records = page.optJSONArray("records") ?: JSONArray()
       val next = page.optLong("next", since)
       db.withTransaction {
@@ -318,6 +351,7 @@ class SyncEngine(
     private const val DEVICE = "deviceId"
     private const val JOINED = "joined"
     private const val LAST_SEQ = "lastSeq"
+    private const val PANTRY = "pantry"
     private const val OUTBOX = "outbox"
     private const val MAX_OPS = 1500
     private const val MAX_PARTS = 50

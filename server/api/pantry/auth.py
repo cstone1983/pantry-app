@@ -15,8 +15,12 @@ from .config import settings
 class User:
     username: str
     subject: str
-    # Owners (PANTRY_ALLOWED_USERS) manage the family group; members only share the pantry.
+    # Whether they own their pantry's family group (and so may change it).
     owner: bool = True
+    # The pantry they use: "house" for the owners in PANTRY_ALLOWED_USERS, else their group's or their own.
+    pantry: str = "house"
+    # One of the server's owners (PANTRY_ALLOWED_USERS): sees server tracebacks.
+    admin: bool = False
 
 
 class _Keys:
@@ -76,14 +80,20 @@ def verify(token: str) -> User:
     username = str(claims.get("preferred_username") or "").strip()
     if not username:
         raise HTTPException(403, "This account isn't allowed to use the pantry server")
-    if username in settings.allowed_users:
-        return User(username=username, subject=str(claims.get("sub") or ""), owner=True)
-    # Family members the owner added in the app.
-    from . import household
+    # Owners share the house pantry; people in a family group share its owner's; anyone else
+    # signed in through Authentik gets a pantry of their own.
+    from . import db, household
 
-    if household.is_member(username):
-        return User(username=username, subject=str(claims.get("sub") or ""), owner=False)
-    raise HTTPException(403, "This account isn't in the family group. Ask the owner to add it in Settings.")
+    if not household.is_admin(username) and not db.ready():
+        raise HTTPException(503, "The pantry server's database isn't ready")
+    where = household.place(username)
+    return User(
+        username=username,
+        subject=str(claims.get("sub") or ""),
+        owner=where.owner,
+        pantry=where.pantry,
+        admin=where.admin,
+    )
 
 
 def require_user(request: Request) -> User:

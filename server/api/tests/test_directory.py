@@ -47,7 +47,12 @@ def test_people_list_has_names_only_and_skips_service_accounts(api, monkeypatch)
     fake = authentik(
         [
             [user("owner", "Chris"), user("kid1", "Anna"), user("pantry-directory", "Pantry", "service_account")],
-            [user("old", "Gone", active=False), user("zed", ""), user("ak-outpost", "", "internal_service_account")],
+            [
+                user("old", "Gone", active=False),
+                user("zed", ""),
+                user("ak-outpost", "", "internal_service_account"),
+                user("akadmin", "authentik Default Admin"),
+            ],
         ],
         seen,
     )
@@ -55,9 +60,9 @@ def test_people_list_has_names_only_and_skips_service_accounts(api, monkeypatch)
     api.post("/household/members", json={"username": "kid1"})
     body = api.get("/household/people").json()
     assert body["people"] == [
-        {"username": "kid1", "name": "Anna", "owner": False, "member": True, "you": False},
-        {"username": "owner", "name": "Chris", "owner": True, "member": False, "you": True},
-        {"username": "zed", "name": "", "owner": False, "member": False, "you": False},
+        {"username": "kid1", "name": "Anna", "owner": False, "member": True, "you": False, "elsewhere": False},
+        {"username": "owner", "name": "Chris", "owner": True, "member": False, "you": True, "elsewhere": False},
+        {"username": "zed", "name": "", "owner": False, "member": False, "you": False, "elsewhere": False},
     ]
     assert "email" not in str(body)
     # Both pages read, with the saved key, on the issuer's host only.

@@ -12,11 +12,19 @@ data class Household(
   data class Member(val username: String, val name: String)
 
   /** Someone already on the sign-in server (Authentik), for the owner's picker. */
-  data class Person(val username: String, val name: String, val owner: Boolean, val member: Boolean, val you: Boolean) {
+  data class Person(
+    val username: String,
+    val name: String,
+    val owner: Boolean,
+    val member: Boolean,
+    val you: Boolean,
+    /** In another family group, or owns one, so they can't be added here. */
+    val elsewhere: Boolean = false,
+  ) {
     val shown: String get() = name.ifBlank { username }
 
-    /** Not in the group yet, so the owner can add them. */
-    val pickable: Boolean get() = !owner && !member
+    /** Not in the group yet and free to join, so the owner can add them. */
+    val pickable: Boolean get() = !owner && !member && !you && !elsewhere
   }
 
   companion object {
@@ -40,7 +48,7 @@ data class Household(
         val p = a.optJSONObject(i) ?: return@mapNotNull null
         val user = p.optString("username").trim()
         if (!validUsername(user)) null
-        else Person(user, p.optString("name").trim(), p.optBoolean("owner"), p.optBoolean("member"), p.optBoolean("you"))
+        else Person(user, p.optString("name").trim(), p.optBoolean("owner"), p.optBoolean("member"), p.optBoolean("you"), p.optBoolean("elsewhere"))
       }
     }
 

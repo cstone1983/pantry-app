@@ -81,6 +81,16 @@ MIGRATIONS: list[str] = [
     );
     CREATE UNIQUE INDEX IF NOT EXISTS household_members_lower ON household_members (lower(username));
     """,
+    # 4: more than one pantry. Everything so far is the owners' house pantry; anyone else who
+    # signs in gets a pantry of their own ("u:" + sign-in name) until someone adds them to a group.
+    """
+    ALTER TABLE records ADD COLUMN IF NOT EXISTS pantry text NOT NULL DEFAULT 'house';
+    ALTER TABLE records DROP CONSTRAINT IF EXISTS records_pkey;
+    ALTER TABLE records ADD PRIMARY KEY (pantry, tbl, id);
+    CREATE INDEX IF NOT EXISTS records_pantry_seq ON records (pantry, seq);
+    ALTER TABLE household_members ADD COLUMN IF NOT EXISTS pantry text NOT NULL DEFAULT 'house';
+    CREATE INDEX IF NOT EXISTS household_members_pantry ON household_members (pantry);
+    """,
 ]
 
 _pool: ConnectionPool | None = None

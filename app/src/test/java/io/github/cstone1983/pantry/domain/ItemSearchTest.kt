@@ -54,13 +54,15 @@ class HouseholdTest {
     val people = Household.parsePeople(
       JSONObject(
         """{"people":[{"username":"chris","name":"Chris","owner":true,"you":true},""" +
-          """{"username":"kid1","name":"Anna","member":true},{"username":"zed","name":""},{"username":"bad name"},{}]}""",
+          """{"username":"kid1","name":"Anna","member":true},{"username":"zed","name":""},{"username":"bad name"},{},""" +
+          """{"username":"jessy","name":"Jessy","elsewhere":true}]}""",
       ),
     )
-    assertEquals(listOf("chris", "kid1", "zed"), people.map { it.username })
+    assertEquals(listOf("chris", "kid1", "zed", "jessy"), people.map { it.username })
     assertFalse(people[0].pickable)
     assertFalse(people[1].pickable)
     assertTrue(people[2].pickable)
+    assertFalse(people[3].pickable)
     assertEquals("zed", people[2].shown)
     assertTrue(Household.parsePeople(JSONObject("{}")).isEmpty())
   }

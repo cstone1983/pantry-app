@@ -642,6 +642,8 @@ private fun PickPersonRow(p: Household.Person, selected: Boolean, onPick: () -> 
   val status = when {
     p.owner -> "Owner"
     p.member -> "Already in the group"
+    p.you -> "You"
+    p.elsewhere -> "In another family group"
     else -> null
   }
   Row(

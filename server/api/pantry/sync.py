@@ -21,6 +21,7 @@ from psycopg.types.json import Jsonb
 from . import db
 
 TABLES = {"locations", "products", "barcodes", "batches", "list_items"}
+HOUSE = "house"
 KINDS = {"set", "add", "delete", "undelete"}
 FIELD_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,40}$")
 RESERVED = {"id", "deleted"}
@@ -91,8 +92,8 @@ def validate(op: Any) -> dict:
     return clean
 
 
-def push(device: str, ops: list[Any]) -> dict:
-    """Apply the ops in order, each at most once. All or nothing."""
+def push(device: str, ops: list[Any], pantry: str = HOUSE) -> dict:
+    """Apply the ops to this pantry in order, each at most once. All or nothing."""
     if not isinstance(ops, list):
         raise BadOp("ops must be a list")
     if len(ops) > MAX_OPS:
@@ -112,49 +113,54 @@ def push(device: str, ops: list[Any]) -> dict:
             if fresh is None:
                 skipped += 1
                 continue
-            _apply(conn, op)
+            _apply(conn, op, pantry)
             applied += 1
-        seq = conn.execute("SELECT coalesce(max(seq), 0) AS s FROM records").fetchone()["s"]
-    return {"applied": applied, "skipped": skipped, "seq": int(seq)}
+        seq = conn.execute(
+            "SELECT coalesce(max(seq), 0) AS s FROM records WHERE pantry = %s", (pantry,)
+        ).fetchone()["s"]
+    return {"applied": applied, "skipped": skipped, "seq": int(seq), "pantry": pantry}
 
 
-def _apply(conn, op: dict) -> None:
+def _apply(conn, op: dict, pantry: str) -> None:
     table, record_id, kind = op["table"], op["id"], op["kind"]
     if kind == "set":
         conn.execute(
-            "INSERT INTO records (tbl, id, fields, seq) VALUES (%s, %s, %s, nextval('change_seq'))"
-            " ON CONFLICT (tbl, id) DO UPDATE SET fields = records.fields || excluded.fields,"
+            "INSERT INTO records (pantry, tbl, id, fields, seq) VALUES (%s, %s, %s, %s, nextval('change_seq'))"
+            " ON CONFLICT (pantry, tbl, id) DO UPDATE SET fields = records.fields || excluded.fields,"
             " seq = excluded.seq, updated_at = now()",
-            (table, record_id, Jsonb(op["fields"])),
+            (pantry, table, record_id, Jsonb(op["fields"])),
         )
     elif kind == "add":
         # A field that isn't a number yet counts as 0.
         conn.execute(
-            "INSERT INTO records (tbl, id, fields, seq)"
-            " VALUES (%(t)s, %(i)s, jsonb_build_object(%(f)s::text, %(by)s::bigint), nextval('change_seq'))"
-            " ON CONFLICT (tbl, id) DO UPDATE SET fields = records.fields || jsonb_build_object(%(f)s::text,"
+            "INSERT INTO records (pantry, tbl, id, fields, seq)"
+            " VALUES (%(p)s, %(t)s, %(i)s, jsonb_build_object(%(f)s::text, %(by)s::bigint), nextval('change_seq'))"
+            " ON CONFLICT (pantry, tbl, id) DO UPDATE SET fields = records.fields || jsonb_build_object(%(f)s::text,"
             "  (CASE WHEN jsonb_typeof(records.fields -> %(f)s::text) = 'number'"
             "   THEN (records.fields ->> %(f)s::text)::numeric ELSE 0 END) + %(by)s::bigint),"
             " seq = excluded.seq, updated_at = now()",
-            {"t": table, "i": record_id, "f": op["field"], "by": op["by"]},
+            {"p": pantry, "t": table, "i": record_id, "f": op["field"], "by": op["by"]},
         )
     elif kind in ("delete", "undelete"):
         conn.execute(
-            "INSERT INTO records (tbl, id, deleted, seq) VALUES (%s, %s, %s, nextval('change_seq'))"
-            " ON CONFLICT (tbl, id) DO UPDATE SET deleted = excluded.deleted,"
+            "INSERT INTO records (pantry, tbl, id, deleted, seq) VALUES (%s, %s, %s, %s, nextval('change_seq'))"
+            " ON CONFLICT (pantry, tbl, id) DO UPDATE SET deleted = excluded.deleted,"
             " seq = excluded.seq, updated_at = now()",
-            (table, record_id, kind == "delete"),
+            (pantry, table, record_id, kind == "delete"),
         )
 
 
-def pull(since: int, limit: int = 1000) -> dict:
+def pull(since: int, limit: int = 1000, pantry: str = HOUSE) -> dict:
     limit = max(1, min(limit, 5000))
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT tbl, id, fields, deleted, seq FROM records WHERE seq > %s ORDER BY seq LIMIT %s",
-            (since, limit + 1),
+            "SELECT tbl, id, fields, deleted, seq FROM records WHERE pantry = %s AND seq > %s"
+            " ORDER BY seq LIMIT %s",
+            (pantry, since, limit + 1),
         ).fetchall()
-        latest = conn.execute("SELECT coalesce(max(seq), 0) AS s FROM records").fetchone()["s"]
+        latest = conn.execute(
+            "SELECT coalesce(max(seq), 0) AS s FROM records WHERE pantry = %s", (pantry,)
+        ).fetchone()["s"]
     more = len(rows) > limit
     rows = rows[:limit]
     records = [
@@ -162,17 +168,61 @@ def pull(since: int, limit: int = 1000) -> dict:
         for r in rows
     ]
     next_seq = records[-1]["seq"] if records else max(since, 0)
-    return {"records": records, "next": int(next_seq), "more": more, "latest": int(latest)}
+    # Which pantry this is: a phone that held another one starts over with this one.
+    return {
+        "records": records,
+        "next": int(next_seq),
+        "more": more,
+        "latest": int(latest),
+        "pantry": pantry,
+    }
 
 
-def counts() -> dict:
+def counts(pantry: str = HOUSE) -> dict:
     result = {table: 0 for table in sorted(TABLES)}
     for row in db.fetch_all(
-        "SELECT tbl, count(*) AS n FROM records WHERE NOT deleted GROUP BY tbl"
+        "SELECT tbl, count(*) AS n FROM records WHERE pantry = %s AND NOT deleted GROUP BY tbl", (pantry,)
     ):
         if row.get("tbl") in result:
             result[row["tbl"]] = int(row.get("n") or 0)
     return result
+
+
+def move(conn, source: str, target: str) -> int:
+    """Moves one pantry's live rows into another, in a push-locked transaction, so nothing is lost
+    when someone with a pantry of their own joins a family group. A place whose name the target
+    already has is folded into that place (its stock and items point there); the rest move as they
+    are. A row whose id the target already has stays behind. Returns how many rows moved."""
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (PUSH_LOCK,))
+    theirs = conn.execute(
+        "SELECT id, lower(trim(fields ->> 'name')) AS name FROM records"
+        " WHERE pantry = %s AND tbl = 'locations' AND NOT deleted",
+        (source,),
+    ).fetchall()
+    ours = {}
+    for row in conn.execute(
+        "SELECT id, lower(trim(fields ->> 'name')) AS name FROM records"
+        " WHERE pantry = %s AND tbl = 'locations' AND NOT deleted ORDER BY seq",
+        (target,),
+    ).fetchall():
+        if row.get("name"):
+            ours.setdefault(row["name"], row["id"])
+    folded = {r["id"]: ours[r["name"]] for r in theirs if r.get("name") and r["name"] in ours}
+    for old, new in folded.items():
+        for table, field in (("batches", "locationId"), ("products", "defaultLocationId")):
+            conn.execute(
+                "UPDATE records SET fields = jsonb_set(fields, ARRAY[%s], to_jsonb(%s::text))"
+                " WHERE pantry = %s AND tbl = %s AND fields ->> %s = %s",
+                (field, new, source, table, field, old),
+            )
+    cur = conn.execute(
+        "UPDATE records AS r SET pantry = %(t)s, seq = nextval('change_seq'), updated_at = now()"
+        " WHERE r.pantry = %(s)s AND NOT r.deleted"
+        " AND NOT (r.tbl = 'locations' AND r.id = ANY(%(folded)s))"
+        " AND NOT EXISTS (SELECT 1 FROM records x WHERE x.pantry = %(t)s AND x.tbl = r.tbl AND x.id = r.id)",
+        {"t": target, "s": source, "folded": list(folded)},
+    )
+    return cur.rowcount or 0
 
 
 def prune_ops(days: int = 60) -> int:

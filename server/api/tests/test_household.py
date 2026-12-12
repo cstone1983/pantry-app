@@ -4,6 +4,10 @@ from conftest import make_token
 from pantry import main
 
 
+def op(n, table, id, **fields):
+    return {"op": str(n), "kind": "set", "table": table, "id": id, "fields": fields}
+
+
 def as_user(name):
     return {"Authorization": f"Bearer {make_token(username=name)}"}
 
@@ -14,10 +18,11 @@ def test_owner_sees_an_empty_family_group(api):
 
 
 def test_added_member_can_sign_in_and_share_the_pantry(api):
-    assert api.get("/me", headers=as_user("kid1")).status_code == 403
+    # Before, they have a pantry of their own.
+    assert api.get("/me", headers=as_user("kid1")).json()["pantry"] == "u:kid1"
     body = api.post("/household/members", json={"username": "kid1", "name": "Anna"}).json()
     assert [(m["username"], m["name"], m["added_by"]) for m in body["members"]] == [("kid1", "Anna", "owner")]
-    assert api.get("/me", headers=as_user("kid1")).json() == {"username": "kid1"}
+    assert api.get("/me", headers=as_user("kid1")).json() == {"username": "kid1", "pantry": "house", "owner": False}
     # Sign-in names match whatever the case.
     assert api.get("/me", headers=as_user("Kid1")).status_code == 200
     assert api.get("/sync/counts", headers=as_user("kid1")).status_code == 200
@@ -32,11 +37,14 @@ def test_only_the_owner_changes_the_group(api):
     assert api.delete("/household/members/kid1", headers=h).status_code == 403
 
 
-def test_removed_member_is_turned_away(api):
+def test_removed_member_goes_back_to_a_pantry_of_their_own(api):
     api.post("/household/members", json={"username": "kid1"})
+    api.post("/sync/push", json={"device": "p1", "ops": [op(1, "products", "p1", name="Rice")]})
     body = api.delete("/household/members/KID1").json()
     assert body["members"] == []
-    assert api.get("/me", headers=as_user("kid1")).status_code == 403
+    assert api.get("/me", headers=as_user("kid1")).json()["pantry"] == "u:kid1"
+    assert api.get("/sync/pull", headers=as_user("kid1")).json()["records"] == []
+    assert len(api.get("/sync/pull").json()["records"]) == 1
     assert api.delete("/household/members/kid1").status_code == 404
 
 

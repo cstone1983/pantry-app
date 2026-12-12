@@ -51,8 +51,8 @@ app = FastAPI(title="Pantry server", version=VERSION, lifespan=lifespan, docs_ur
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):
     log.error("error on %s %s\n%s", request.method, request.url.path, traceback.format_exc())
-    # The full traceback goes to the signed-in owner only; strangers get a plain message.
-    if getattr(getattr(request.state, "user", None), "owner", False):
+    # The full traceback goes to the server's owners only; everyone else gets a plain message.
+    if getattr(getattr(request.state, "user", None), "admin", False):
         return PlainTextResponse(traceback.format_exc(), status_code=500)
     return JSONResponse({"detail": "Server error"}, status_code=500)
 
@@ -68,7 +68,11 @@ def health() -> dict:
 
 @app.get("/me")
 def me(user: User = Depends(require_user)) -> dict:
-    return {"username": user.username}
+    return {"username": user.username, "pantry": user.pantry, "owner": user.owner}
+
+
+def _place(user: User) -> household.Place:
+    return household.Place(user.pantry, user.owner, user.admin)
 
 
 def require_owner(user: User = Depends(require_user)) -> User:
@@ -79,8 +83,8 @@ def require_owner(user: User = Depends(require_user)) -> User:
 
 @app.get("/household")
 def household_view(user: User = Depends(require_user)) -> dict:
-    """Who shares this house pantry. Everyone in it can see the list."""
-    return household.view(user.username)
+    """Who shares this pantry. Everyone in it can see the list."""
+    return household.view(user.username, _place(user))
 
 
 @app.post("/household/members")
@@ -92,7 +96,7 @@ async def household_add(request: Request, user: User = Depends(require_owner)) -
     if not isinstance(body, dict):
         raise HTTPException(400, "Send a JSON object")
     try:
-        return household.add(str(body.get("username") or ""), str(body.get("name") or ""), user.username)
+        return household.add(str(body.get("username") or ""), str(body.get("name") or ""), user.username, _place(user))
     except household.BadMember as exc:
         raise HTTPException(400, str(exc)) from None
 
@@ -104,13 +108,13 @@ def household_people(user: User = Depends(require_owner)) -> dict:
         found = directory.people(client())
     except directory.DirectoryUnavailable as exc:
         raise HTTPException(exc.status, str(exc)) from None
-    return {"people": household.people(found, user.username)}
+    return {"people": household.people(found, user.username, _place(user))}
 
 
 @app.delete("/household/members/{username}")
 def household_remove(username: str, user: User = Depends(require_owner)) -> dict:
     try:
-        return household.remove(username, user.username)
+        return household.remove(username, user.username, _place(user))
     except household.BadMember as exc:
         raise HTTPException(400, str(exc)) from None
     except LookupError as exc:
@@ -231,20 +235,25 @@ async def sync_push(request: Request, user: User = Depends(require_user)) -> dic
     device = str(body.get("device") or "").strip()
     if not 1 <= len(device) <= 100:
         raise HTTPException(400, "device must be text of 1 to 100 characters")
+    # A phone that says which pantry it holds is stopped when this account now uses another
+    # (added to or taken out of a family group): it starts over with the right one.
+    held = body.get("pantry")
+    if isinstance(held, str) and held and held != user.pantry:
+        raise HTTPException(409, "This account now uses another pantry")
     try:
-        return sync.push(device, body.get("ops"))
+        return sync.push(device, body.get("ops"), user.pantry)
     except sync.BadOp as exc:
         raise HTTPException(400, str(exc)) from None
 
 
 @app.get("/sync/pull")
 def sync_pull(since: int = Query(0, ge=0), limit: int = Query(1000, ge=1, le=5000), user: User = Depends(require_user)) -> dict:
-    return sync.pull(since, limit)
+    return sync.pull(since, limit, user.pantry)
 
 
 @app.get("/sync/counts")
 def sync_counts(user: User = Depends(require_user)) -> dict:
-    return sync.counts()
+    return sync.counts(user.pantry)
 
 
 @app.get("/status")
@@ -281,5 +290,5 @@ def status(user: User = Depends(require_user)) -> dict:
             "missing": int(db.fetch_value("SELECT count(*) AS n FROM lookup_cache WHERE NOT found", default=0)),
         },
         "images": int(db.fetch_value("SELECT count(*) AS n FROM images", default=0)),
-        "records": sync.counts(),
+        "records": sync.counts(user.pantry),
     }
