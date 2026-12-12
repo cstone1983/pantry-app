@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import io.github.cstone1983.pantry.R
@@ -140,9 +141,11 @@ fun PantryTheme(theme: ThemeChoice = ThemeChoice.SYSTEM, textScale: Float = 1f, 
     ThemeChoice.DARK -> true
   }
   val density = LocalDensity.current
+  // Only swap the density when the text size was changed, so the standard size leaves the phone's own as it is.
+  val scaled = if (textScale == 1f) density else remember(density, textScale) { Density(density.density, density.fontScale * textScale) }
   CompositionLocalProvider(
     LocalPantryColors provides if (dark) DarkExtra else LightExtra,
-    LocalDensity provides Density(density.density, density.fontScale * textScale),
+    LocalDensity provides scaled,
   ) {
     MaterialTheme(
       colorScheme = if (dark) DarkScheme else LightScheme,

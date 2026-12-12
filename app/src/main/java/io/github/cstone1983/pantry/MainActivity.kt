@@ -12,6 +12,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -40,7 +42,11 @@ class MainActivity : ComponentActivity() {
         ThemeChoice.LIGHT -> false
         ThemeChoice.DARK -> true
       }
-      LaunchedEffect(dark) {
+      // The phone's own setting was already applied at start; only redo the bars when the app's choice differs or changes.
+      var barsSet by remember { mutableStateOf(false) }
+      LaunchedEffect(look.theme, dark) {
+        if (look.theme == ThemeChoice.SYSTEM && !barsSet) return@LaunchedEffect
+        barsSet = true
         val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
       }
