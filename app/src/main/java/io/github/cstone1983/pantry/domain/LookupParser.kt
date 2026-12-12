@@ -16,6 +16,28 @@ data class LookupResult(
   val imageUrl: String? = null,
 )
 
+/**
+ * Claude's answer about a barcode nobody else knew, from the household server's `/identify` calls.
+ * Shown to the owner to accept, fix or turn down; nothing is saved until they do.
+ */
+data class ClaudeAnswer(
+  /** Claude is sure enough to name it; when false the other fields are empty. */
+  val known: Boolean,
+  val name: String,
+  val brand: String?,
+  val size: String?,
+  /** Claude's own words for the kind of item, for example "canned beans". */
+  val categoryText: String,
+  /** Our category, guessed from [categoryText] and the name. */
+  val categoryId: String,
+  val confidence: Double,
+  /** From the barcode alone, or from a photo of the front. */
+  val fromPhoto: Boolean,
+  val source: String,
+  /** The server's copy of the photo Claude read (`/images/<id>`), for photo answers. */
+  val image: String?,
+)
+
 /** Which picture addresses the app will download: Open Food Facts' own image servers, over https. */
 object ImageUrls {
   fun isAllowed(url: String?): Boolean {
@@ -80,6 +102,36 @@ object LookupParser {
     }
     val image = text("image")?.takeIf { Regex("^/images/[0-9a-f]{32}$").matches(it) }
     return LookupResult(name, text("brand"), text("size"), guessFromTags(tags, name), text("source") ?: "Household server", image)
+  }
+
+  const val CLAUDE_BARCODE = "Claude (barcode)"
+  const val CLAUDE_PHOTO = "Claude (photo)"
+
+  /**
+   * The household server's `/identify/<code>/barcode` or `/photo` answer. Anything that isn't one
+   * of the two Claude sources is not an answer. A name below Claude's bar never shows.
+   */
+  fun parseClaude(o: JSONObject): ClaudeAnswer? {
+    val source = o.optString("source", "")
+    if (source != CLAUDE_BARCODE && source != CLAUDE_PHOTO) return null
+    fun text(k: String, max: Int) = if (o.isNull(k)) "" else o.optString(k, "").trim().take(max)
+    val name = text("name", 120)
+    val known = o.optBoolean("known", false) && name.isNotEmpty()
+    val categoryText = text("category", 60)
+    val image = text("image", 60).takeIf { Regex("^/images/[0-9a-f]{32}$").matches(it) }
+    val confidence = o.optDouble("confidence", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 1.0) }
+    return ClaudeAnswer(
+      known = known,
+      name = if (known) name else "",
+      brand = text("brand", 80).takeIf { known && it.isNotEmpty() },
+      size = text("size", 40).takeIf { known && it.isNotEmpty() },
+      categoryText = if (known) categoryText else "",
+      categoryId = if (known) guessFromTags(listOf(categoryText), name) else "other",
+      confidence = confidence,
+      fromPhoto = source == CLAUDE_PHOTO,
+      source = source,
+      image = image,
+    )
   }
 
   /** UPCitemdb `/prod/trial/lookup?upc=<code>`. */

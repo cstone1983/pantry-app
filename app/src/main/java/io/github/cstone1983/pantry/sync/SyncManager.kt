@@ -5,8 +5,10 @@ import io.github.cstone1983.pantry.data.ImageStore
 import io.github.cstone1983.pantry.data.PantryDatabase
 import io.github.cstone1983.pantry.data.PantryRepository
 import io.github.cstone1983.pantry.domain.Barcodes
+import io.github.cstone1983.pantry.domain.ClaudeAnswer
 import io.github.cstone1983.pantry.domain.LookupParser
 import io.github.cstone1983.pantry.domain.LookupResult
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 
 /** What the settings screen shows about the household server. */
 data class SyncStatus(
@@ -169,6 +172,33 @@ class SyncManager(
       LookupParser.parseServer(client.lookup(form))?.let { return it }
     }
     return null
+  }
+
+  /** The barcode as the server takes it: the first digits-only form, as [lookup] sends. */
+  private fun serverForm(code: String): String {
+    if (!auth.signedIn.value) throw NotSignedIn()
+    return Barcodes.lookupForms(code).firstOrNull { it.length in 6..14 && it.all(Char::isDigit) }
+      ?: throw IOException("Not a barcode the server looks up")
+  }
+
+  /** Asks Claude what this barcode is. Throws when the server or Claude can't be used. */
+  suspend fun identifyByBarcode(code: String): ClaudeAnswer =
+    LookupParser.parseClaude(client.identifyBarcode(serverForm(code))) ?: throw IOException("The server's answer wasn't readable")
+
+  /** Sends a photo of the front for Claude to read. Throws when the server or Claude can't be used. */
+  suspend fun identifyByPhoto(code: String, photo: File): ClaudeAnswer =
+    LookupParser.parseClaude(client.identifyPhoto(serverForm(code), photo)) ?: throw IOException("The server's answer wasn't readable")
+
+  /** Tells the server the owner kept Claude's answer (as they fixed it), so it knows the barcode next time. */
+  suspend fun acceptIdentified(code: String, answer: ClaudeAnswer, name: String, brand: String?, size: String?, category: String) {
+    val body = JSONObject()
+      .put("name", name)
+      .put("brand", brand.orEmpty())
+      .put("size", size.orEmpty())
+      .put("category", category)
+      .put("source", answer.source)
+    answer.image?.let { body.put("image", it) }
+    client.acceptIdentified(serverForm(code), body)
   }
 
   private suspend fun uploadPhotos() {

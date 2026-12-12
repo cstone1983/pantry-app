@@ -142,4 +142,45 @@ class LookupParserTest {
     assertNull(r.imageUrl)
     assertEquals("Household server", r.source)
   }
+
+  @Test fun claudeBarcodeAnswer() {
+    val a = LookupParser.parseClaude(
+      JSONObject("""{"code":"0041196910759","mode":"barcode","known":true,"name":"Black Beans","brand":"Greenfield","size":"15 oz",
+        "category":"canned beans","confidence":0.92,"source":"Claude (barcode)","image":null}"""),
+    )!!
+    assertTrue(a.known)
+    assertEquals("Black Beans", a.name)
+    assertEquals("Greenfield", a.brand)
+    assertEquals("15 oz", a.size)
+    assertEquals("canned", a.categoryId)
+    assertFalse(a.fromPhoto)
+    assertNull(a.image)
+  }
+
+  @Test fun claudePhotoAnswerKeepsOnlyTheServersOwnPicture() {
+    val good = LookupParser.parseClaude(
+      JSONObject("""{"known":true,"name":"Rolled Oats","brand":"","size":"42 oz","category":"breakfast cereal","confidence":0.7,
+        "source":"Claude (photo)","image":"/images/0123456789abcdef0123456789abcdef"}"""),
+    )!!
+    assertTrue(good.fromPhoto)
+    assertNull(good.brand)
+    assertEquals("breakfast", good.categoryId)
+    assertEquals("/images/0123456789abcdef0123456789abcdef", good.image)
+    val odd = LookupParser.parseClaude(
+      JSONObject("""{"known":true,"name":"Oats","source":"Claude (photo)","image":"https://example.com/x.jpg"}"""),
+    )!!
+    assertNull(odd.image)
+  }
+
+  @Test fun claudeUnknownOrNotClaude() {
+    val unknown = LookupParser.parseClaude(
+      JSONObject("""{"known":false,"name":"Maybe soup","brand":"Someone","confidence":0.3,"source":"Claude (barcode)"}"""),
+    )!!
+    assertFalse(unknown.known)
+    assertEquals("", unknown.name)
+    assertNull(unknown.brand)
+    // "known" with no name is not an answer.
+    assertFalse(LookupParser.parseClaude(JSONObject("""{"known":true,"name":"  ","source":"Claude (photo)"}"""))!!.known)
+    assertNull(LookupParser.parseClaude(JSONObject("""{"known":true,"name":"Beans","source":"Open Food Facts"}""")))
+  }
 }

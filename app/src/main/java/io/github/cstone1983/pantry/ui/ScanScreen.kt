@@ -104,6 +104,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import io.github.cstone1983.pantry.domain.Categories
+import io.github.cstone1983.pantry.domain.ClaudeAnswer
 import io.github.cstone1983.pantry.domain.ExpiryChoice
 import io.github.cstone1983.pantry.domain.NewItemAction
 import io.github.cstone1983.pantry.domain.ScanDebouncer
@@ -565,6 +566,68 @@ private fun NewItemPicture(vm: MainViewModel, pending: NewItemState, category: S
 }
 
 /**
+ * Claude's part of the new-barcode window: asking, the request for a front photo, and Claude's
+ * answer to accept or turn down. Accepting only fills the fields; the item saves with Save.
+ */
+@Composable
+private fun ClaudePanel(vm: MainViewModel, pending: NewItemState, onUse: (ClaudeAnswer) -> Unit, frontPhoto: PhotoActions) {
+  val step = pending.claude
+  if (step == ClaudeStep.OFF || step == ClaudeStep.TURNED_DOWN) return
+  val muted = MaterialTheme.colorScheme.onSurfaceVariant
+  Column(
+    Modifier.fillMaxWidth().background(pantryColors.thumb, RoundedCornerShape(12.dp)).padding(12.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    when (step) {
+      ClaudeStep.ASKING_BARCODE, ClaudeStep.READING_PHOTO -> Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        Text(
+          if (step == ClaudeStep.ASKING_BARCODE) "Asking Claude about this barcode…" else "Claude is reading the label…",
+          style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp),
+        )
+      }
+      ClaudeStep.NEEDS_PHOTO -> {
+        Text(
+          "Claude doesn't know this barcode. Take a photo of the front and Claude will read the label.",
+          style = MaterialTheme.typography.bodySmall,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Button(onClick = frontPhoto.takePhoto) {
+            Icon(Icons.Filled.CameraAlt, null, Modifier.size(18.dp))
+            Text("Photo of the front", Modifier.padding(start = 6.dp))
+          }
+          TextButton(onClick = frontPhoto.choosePhoto) { Text("Choose one") }
+        }
+      }
+      ClaudeStep.ANSWERED -> pending.claudeAnswer?.let { a ->
+        Text("Claude thinks this is", style = MaterialTheme.typography.labelMedium, color = muted)
+        Text(a.name, style = MaterialTheme.typography.titleSmall)
+        listOfNotNull(a.brand, a.size).joinToString(", ").takeIf { it.isNotEmpty() }?.let {
+          Text(it, style = MaterialTheme.typography.bodySmall)
+        }
+        if (a.confidence < 0.85) {
+          Text("Claude isn't fully sure, so check it before you save.", style = MaterialTheme.typography.bodySmall, color = muted)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Button(onClick = { onUse(a); vm.useClaudeAnswer() }) { Text("Use this") }
+          TextButton(onClick = { vm.turnDownClaudeAnswer() }) { Text("Not it") }
+        }
+      }
+      ClaudeStep.USED -> Text(
+        "Filled in from Claude. Change anything that's wrong, then save.",
+        style = MaterialTheme.typography.bodySmall, color = muted,
+      )
+      ClaudeStep.NOT_KNOWN -> Text(
+        "Claude couldn't tell what this is from the photo. Give it a name yourself.",
+        style = MaterialTheme.typography.bodySmall, color = muted,
+      )
+      ClaudeStep.FAILED -> Text(pending.claudeProblem ?: "Couldn't reach Claude.", style = MaterialTheme.typography.bodySmall, color = muted)
+      ClaudeStep.OFF, ClaudeStep.TURNED_DOWN -> Unit
+    }
+  }
+}
+
+/**
  * A barcode the app hasn't seen: name it once (filled in from the lookup), then put it in stock,
  * on the list, or just save it. The choice starts on what the scan mode suggests.
  */
@@ -579,6 +642,9 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
   var linking by remember(pending.code) { mutableStateOf(false) }
   var filled by remember(pending.code) { mutableStateOf(false) }
   var action by remember(pending.code) { mutableStateOf(ScanModes.newItemAction(pending.mode)) }
+  var brand by remember(pending.code) { mutableStateOf("") }
+  var size by remember(pending.code) { mutableStateOf("") }
+  val usingClaude = pending.claude == ClaudeStep.USED
   LaunchedEffect(found) {
     if (found != null && !filled) {
       filled = true
@@ -587,6 +653,7 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
     }
   }
   val photos = rememberPhotoActions(vm.images, onPicked = { vm.setNewItemPhoto(it) }, onError = { vm.say(it) })
+  val frontPhoto = rememberPhotoActions(vm.images, onPicked = { vm.identifyFromPhoto(it) }, onError = { vm.say(it) })
   val placeId = locationId
     ?: (state.locations.firstOrNull { it.kind == Categories.get(category).home } ?: state.locations.firstOrNull())?.id
   val kind = state.locations.firstOrNull { it.id == placeId }?.kind
@@ -611,11 +678,23 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
             )
             else -> Text("Not found online. Give it a name and the app will remember it.", style = MaterialTheme.typography.bodySmall)
           }
+          ClaudePanel(vm, pending, onUse = { a ->
+            name = a.name
+            brand = a.brand.orEmpty()
+            size = a.size.orEmpty()
+            category = a.categoryId
+          }, frontPhoto = frontPhoto)
           if (!pending.lookingUp) NewItemPicture(vm, pending, category, photos)
           OutlinedTextField(
             name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
           )
+          if (usingClaude) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              OutlinedTextField(brand, { brand = it }, label = { Text("Brand") }, singleLine = true, modifier = Modifier.weight(1f))
+              OutlinedTextField(size, { size = it }, label = { Text("Size") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+          }
           CategoryPicker(category, { category = it })
           Text("Then", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
           SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -656,7 +735,7 @@ private fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSta
       if (!linking) {
         Button(
           enabled = name.isNotBlank() && placeId != null,
-          onClick = { vm.saveNewItem(name.trim(), category, placeId!!, count, expiry, action) },
+          onClick = { vm.saveNewItem(name.trim(), category, placeId!!, count, expiry, action, brand = brand, size = size) },
         ) {
           Text(
             when (action) {

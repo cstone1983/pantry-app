@@ -17,12 +17,15 @@ import io.github.cstone1983.pantry.data.LocationEntity
 import io.github.cstone1983.pantry.data.ProductEntity
 import io.github.cstone1983.pantry.data.PutAwayLine
 import io.github.cstone1983.pantry.domain.Barcodes
+import io.github.cstone1983.pantry.domain.Categories
+import io.github.cstone1983.pantry.domain.ClaudeAnswer
 import io.github.cstone1983.pantry.domain.ExpiryChoice
 import io.github.cstone1983.pantry.domain.Level
 import io.github.cstone1983.pantry.domain.LookupResult
 import io.github.cstone1983.pantry.domain.NewItemAction
 import io.github.cstone1983.pantry.domain.ScanMode
 import io.github.cstone1983.pantry.domain.ScanModes
+import io.github.cstone1983.pantry.sync.ServerError
 import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -64,6 +67,24 @@ data class UiState(
 /** A message under the screen, with Undo or "Add to list" when that makes sense. */
 data class UiMessage(val text: String, val undoEventId: Long? = null, val addToListProductId: String? = null)
 
+/** Where asking Claude about a new barcode stands. */
+enum class ClaudeStep {
+  /** Not asked: the item was found elsewhere, or Claude can't be reached from this phone. */
+  OFF,
+  ASKING_BARCODE,
+  /** Claude didn't know the barcode: a photo of the front is next. */
+  NEEDS_PHOTO,
+  READING_PHOTO,
+  /** Claude named it; the owner accepts, fixes or turns it down. */
+  ANSWERED,
+  /** The owner kept Claude's answer and can still change it before saving. */
+  USED,
+  /** Claude couldn't name it from the photo either. */
+  NOT_KNOWN,
+  TURNED_DOWN,
+  FAILED,
+}
+
 /** An unknown barcode waiting to be named. */
 data class NewItemState(
   val code: String,
@@ -77,6 +98,10 @@ data class NewItemState(
   /** Save [own] rather than [downloaded]. */
   val useOwn: Boolean = false,
   val fetchingPicture: Boolean = false,
+  val claude: ClaudeStep = ClaudeStep.OFF,
+  val claudeAnswer: ClaudeAnswer? = null,
+  /** Why asking Claude didn't work, in plain words, when [claude] is FAILED. */
+  val claudeProblem: String? = null,
 ) {
   /** The picture that will be saved with the item. */
   val picture: File? get() = if (useOwn && own != null) own else downloaded
@@ -308,7 +333,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _newItem.value = NewItemState(code, mode)
         val found = runCatching { pantry.lookup.lookup(code) }.getOrNull()
         val url = found?.imageUrl
-        _newItem.value = _newItem.value?.takeIf { it.code == code }?.copy(lookingUp = false, found = found, fetchingPicture = url != null)
+        val askClaude = found == null && pantry.sync.auth.signedIn.value
+        _newItem.value = _newItem.value?.takeIf { it.code == code }?.copy(
+          lookingUp = false, found = found, fetchingPicture = url != null,
+          claude = if (askClaude) ClaudeStep.ASKING_BARCODE else ClaudeStep.OFF,
+        )
+        if (askClaude) askClaudeAboutBarcode(code)
         if (url != null) {
           val file = images.download(url)
           val now = _newItem.value
@@ -319,6 +349,78 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
           }
         }
       }
+    }
+  }
+
+  // ---- Claude, for barcodes no database knows ----
+
+  /** Claude tries the barcode alone first; when it doesn't know it, the dialog asks for a photo. */
+  private suspend fun askClaudeAboutBarcode(code: String) {
+    val answer = runCatching { pantry.sync.identifyByBarcode(code) }
+    val now = _newItem.value?.takeIf { it.code == code && it.claude == ClaudeStep.ASKING_BARCODE } ?: return
+    val a = answer.getOrNull()
+    _newItem.value = when {
+      // Not set up, used up for today, or the server can't be reached: leave Claude out quietly.
+      a == null -> now.copy(claude = ClaudeStep.OFF)
+      a.known -> now.copy(claude = ClaudeStep.ANSWERED, claudeAnswer = a)
+      else -> now.copy(claude = ClaudeStep.NEEDS_PHOTO)
+    }
+  }
+
+  /**
+   * A photo of the front, taken for Claude to read. It becomes the item's own picture too, and the
+   * barcode is sent with it so the server can keep the answer for next time.
+   */
+  fun identifyFromPhoto(uri: Uri) {
+    val code = _newItem.value?.code ?: return
+    viewModelScope.launch {
+      val file = images.importUri(getApplication<Application>().contentResolver, uri)
+      images.clearCaptures()
+      if (file == null) {
+        say("Couldn't read that picture")
+        return@launch
+      }
+      val before = _newItem.value
+      if (before == null || before.code != code) {
+        file.delete()
+        return@launch
+      }
+      if (before.own != file) before.own?.delete()
+      _newItem.value = before.copy(own = file, useOwn = true, claude = ClaudeStep.READING_PHOTO, claudeAnswer = null, claudeProblem = null)
+      val answer = runCatching { pantry.sync.identifyByPhoto(code, file) }
+      val now = _newItem.value?.takeIf { it.code == code && it.claude == ClaudeStep.READING_PHOTO } ?: return@launch
+      val a = answer.getOrNull()
+      _newItem.value = when {
+        a == null -> now.copy(claude = ClaudeStep.FAILED, claudeProblem = claudeProblem(answer.exceptionOrNull()))
+        a.known -> now.copy(claude = ClaudeStep.ANSWERED, claudeAnswer = a)
+        else -> now.copy(claude = ClaudeStep.NOT_KNOWN, claudeAnswer = a)
+      }
+    }
+  }
+
+  private fun claudeProblem(e: Throwable?): String = when {
+    e is ServerError && e.status == 503 -> "Claude isn't available right now. Give it a name yourself."
+    e is ServerError && e.status == 400 -> "Claude couldn't use that picture. Try another, or give it a name yourself."
+    else -> "Couldn't reach Claude. Give it a name yourself."
+  }
+
+  /** The owner keeps Claude's answer; it still waits for their Save, and they can change it first. */
+  fun useClaudeAnswer() {
+    val now = _newItem.value ?: return
+    if (now.claude == ClaudeStep.ANSWERED && now.claudeAnswer != null) _newItem.value = now.copy(claude = ClaudeStep.USED)
+  }
+
+  /** Not it. A barcode guess leads on to a photo; after a photo, the owner names it. */
+  fun turnDownClaudeAnswer() {
+    val now = _newItem.value ?: return
+    val fromPhoto = now.claudeAnswer?.fromPhoto == true
+    _newItem.value = now.copy(claude = if (fromPhoto) ClaudeStep.TURNED_DOWN else ClaudeStep.NEEDS_PHOTO, claudeAnswer = null)
+  }
+
+  /** After the owner saved an item with Claude's answer, the server remembers it for this barcode. */
+  private fun rememberClaudeAnswer(code: String, answer: ClaudeAnswer, name: String, brand: String?, size: String?, category: String) {
+    viewModelScope.launch {
+      runCatching { pantry.sync.acceptIdentified(code, answer, name, brand, size, Categories.get(category).label) }
     }
   }
 
@@ -402,13 +504,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     count: Int,
     expiry: ExpiryChoice,
     action: NewItemAction = ScanModes.newItemAction(_newItem.value?.mode ?: ScanMode.ADD),
+    /** Brand and size as shown when the owner kept Claude's answer; otherwise the lookup's. */
+    brand: String? = null,
+    size: String? = null,
   ) {
     val pending = _newItem.value ?: return
     _newItem.value = null
     viewModelScope.launch {
       val r = runCatching {
         val found = pending.found
-        val p = repo.createProduct(name, category, brand = found?.brand, size = found?.size, barcode = pending.code)
+        val claude = pending.claudeAnswer?.takeIf { pending.claude == ClaudeStep.USED }
+        val b = if (claude != null) brand?.trim()?.ifEmpty { null } else found?.brand
+        val sz = if (claude != null) size?.trim()?.ifEmpty { null } else found?.size
+        val p = repo.createProduct(name, category, brand = b, size = sz, barcode = pending.code)
+        if (claude != null) rememberClaudeAnswer(pending.code, claude, name, b, sz, category)
         runCatching { attachPicture(p, pending) }
         val (result, mode) = when (action) {
           NewItemAction.STOCK ->

@@ -39,6 +39,34 @@ class ServerClient(
 
   /** Uploads one of this phone's photos and returns the server's address for it. */
   suspend fun uploadImage(file: File): String {
+    val (body, type) = photoForm(file)
+    val o = JSONObject(String(call("POST", "/images", body, type, "application/json")))
+    return o.getString("url")
+  }
+
+  /**
+   * Asks Claude, through the server, what a barcode is. Claude can take a while, so these calls
+   * wait longer than the others. A 503 means Claude isn't available (not set up, or used up today).
+   */
+  suspend fun identifyBarcode(code: String): JSONObject {
+    require(code.isNotEmpty() && code.all { it.isDigit() }) { "A barcode here is digits only" }
+    return JSONObject(String(call("POST", "/identify/$code/barcode", ByteArray(0), "application/json", "application/json", CLAUDE_TIMEOUT_MS)))
+  }
+
+  /** Sends a photo of the package front for Claude to read. The server keeps the photo. */
+  suspend fun identifyPhoto(code: String, file: File): JSONObject {
+    require(code.isNotEmpty() && code.all { it.isDigit() }) { "A barcode here is digits only" }
+    val (body, type) = photoForm(file)
+    return JSONObject(String(call("POST", "/identify/$code/photo", body, type, "application/json", CLAUDE_TIMEOUT_MS)))
+  }
+
+  /** The owner confirmed (and maybe fixed) Claude's answer: the server remembers it for this barcode. */
+  suspend fun acceptIdentified(code: String, answer: JSONObject): JSONObject {
+    require(code.isNotEmpty() && code.all { it.isDigit() }) { "A barcode here is digits only" }
+    return json("POST", "/identify/$code/accept", answer)
+  }
+
+  private fun photoForm(file: File): Pair<ByteArray, String> {
     val boundary = "pantry-" + UUID.randomUUID().toString()
     val body = ByteArrayOutputStream().use { out ->
       out.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\n".toByteArray())
@@ -47,8 +75,7 @@ class ServerClient(
       out.write("\r\n--$boundary--\r\n".toByteArray())
       out.toByteArray()
     }
-    val o = JSONObject(String(call("POST", "/images", body, "multipart/form-data; boundary=$boundary", "application/json")))
-    return o.getString("url")
+    return body to "multipart/form-data; boundary=$boundary"
   }
 
   override suspend fun push(device: String, ops: JSONArray): JSONObject =
@@ -63,7 +90,14 @@ class ServerClient(
     return JSONObject(String(bytes))
   }
 
-  private suspend fun call(method: String, path: String, body: ByteArray?, contentType: String?, accept: String): ByteArray {
+  private suspend fun call(
+    method: String,
+    path: String,
+    body: ByteArray?,
+    contentType: String?,
+    accept: String,
+    waitMs: Int = timeoutMs,
+  ): ByteArray {
     val base = ServerAddress.clean(baseUrl()) ?: throw IOException("The household server's address isn't set")
     val bearer = token() ?: throw NotSignedIn()
     return withContext(Dispatchers.IO) {
@@ -71,7 +105,7 @@ class ServerClient(
       try {
         c.instanceFollowRedirects = false
         c.connectTimeout = timeoutMs
-        c.readTimeout = timeoutMs
+        c.readTimeout = waitMs
         c.requestMethod = method
         c.setRequestProperty("Authorization", "Bearer $bearer")
         c.setRequestProperty("Accept", accept)
@@ -109,6 +143,8 @@ class ServerClient(
 
   companion object {
     private const val MAX_BODY = 32 * 1024 * 1024
+    /** The server gives Claude up to two minutes; wait a little longer than that. */
+    private const val CLAUDE_TIMEOUT_MS = 150_000
   }
 }
 
