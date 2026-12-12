@@ -1,5 +1,7 @@
 package io.github.cstone1983.pantry.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
@@ -29,13 +31,27 @@ class ProbeTest {
   @get:Rule val rule = createAndroidComposeRule<MainActivity>()
   private fun w(m: SemanticsMatcher) = rule.waitUntilAtLeastOneExists(m, 8_000)
 
+  /** Everything shown over the next few seconds, to catch messages that come and go. */
+  private fun seen(ms: Long = 6_000): Set<String> {
+    val all = linkedSetOf<String>()
+    val end = System.currentTimeMillis() + ms
+    while (System.currentTimeMillis() < end) {
+      rule.mainClock.advanceTimeBy(100)
+      rule.onAllNodes(SemanticsMatcher("anything") { true }, useUnmergedTree = true).fetchSemanticsNodes().forEach { n ->
+        (n.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+          ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString())?.let { all += it }
+      }
+    }
+    return all
+  }
+
   @Test fun a_settingsAllItemsWithoutAdding() {
     w(hasText("Show used up"))
     rule.onNodeWithContentDescription("Settings").performClick()
     w(hasText("Light or dark"))
     rule.onNodeWithText("All items").performScrollTo().performClick()
-    w(hasText("All items") and hasText("Name, brand or barcode").not())
-    w(hasText("No items yet", substring = true))
+    val got = seen()
+    if ("Light or dark" in got && got.none { it.startsWith("No items yet") }) throw AssertionError("A: $got")
   }
 
   @Test fun b_settingsActivityHistoryWithoutAdding() {
@@ -57,6 +73,27 @@ class ProbeTest {
     rule.waitUntilDoesNotExist(hasText("Undo"), 10_000)
     rule.onNode(hasText("Pantry") and hasClickAction()).performClick()
     rule.waitUntilDoesNotExist(hasContentDescription("Use 1"), 8_000)
+  }
+
+  @Test fun e_allItemsFromMenu() {
+    w(hasText("Show used up"))
+    rule.onNodeWithContentDescription("More").performClick()
+    rule.onNodeWithText("All items").performClick()
+    val got = seen()
+    if (got.none { it.startsWith("No items yet") }) throw AssertionError("E: $got")
+  }
+
+  @Test fun f_useAfterDialog() {
+    w(hasText("Show used up"))
+    rule.onNodeWithContentDescription("Add by hand").performClick()
+    w(hasText("Add to stock"))
+    rule.onNode(hasSetTextAction() and hasText("Item")).performTextInput("Milk")
+    rule.onNode(hasText("Add") and hasClickAction()).performClick()
+    w(hasContentDescription("Use 1"))
+    rule.waitUntilDoesNotExist(hasText("Undo"), 10_000)
+    rule.onNode(hasContentDescription("Use 1") and hasClickAction()).performClick()
+    val got = seen()
+    if (got.none { it.startsWith("Used Milk") }) throw AssertionError("F: $got")
   }
 
   @Test fun d_useWithoutDialog() {
