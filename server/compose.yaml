@@ -41,6 +41,8 @@ services:
       PANTRY_CLAUDE_HOOK_URL: ${PANTRY_CLAUDE_HOOK_URL:-}
       PANTRY_CLAUDE_HOOK_KEY: ${PANTRY_CLAUDE_HOOK_KEY:-}
       PANTRY_CLAUDE_DAILY: ${PANTRY_CLAUDE_DAILY:-50}
+      # Authentik's address for the family picker's user list; empty uses the issuer's host.
+      PANTRY_AUTHENTIK_URL: ${PANTRY_AUTHENTIK_URL:-}
     volumes:
       - ${PANTRY_DATA_DIR:-/srv/pantry}/files:/data
     ports:

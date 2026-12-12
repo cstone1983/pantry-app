@@ -34,7 +34,9 @@ people in Authentik, sign-in name and display name only, service accounts left o
 with the token of a read-only service account, `pantry-directory`, which can only view users
 (blueprint `deploy/authentik-pantry-directory.yaml`, put in Authentik's custom blueprints folder).
 Copy its token `pantry-directory-api` from Authentik into the home-network key page; it is kept in
-the data folder's `secrets/`, never in `.env` or the repo.
+the data folder's `secrets/`, never in `.env` or the repo. The public sign-in address doesn't
+serve Authentik's API, so set `PANTRY_AUTHENTIK_URL` to Authentik's home-network address, and
+let this machine reach it on port 443.
 
 ## Shared stock
 

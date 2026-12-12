@@ -33,8 +33,9 @@ class DirectoryUnavailable(RuntimeError):
 
 
 def authentik_url() -> str:
-    """https://auth.example.com from the issuer https://auth.example.com/application/o/pantry/."""
-    parts = urlsplit(settings.oidc_issuer or "")
+    """PANTRY_AUTHENTIK_URL if set, else https://auth.example.com from the issuer
+    https://auth.example.com/application/o/pantry/."""
+    parts = urlsplit(settings.authentik_url or settings.oidc_issuer or "")
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return ""
     return f"{parts.scheme}://{parts.netloc}"

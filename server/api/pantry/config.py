@@ -46,6 +46,9 @@ class Settings:
     claude_daily: int = 50
     claude_min_confidence: float = 0.85
     claude_photo_min_confidence: float = 0.5
+    # Where the server reads Authentik's user list. Empty: the issuer's host. The public address
+    # doesn't serve Authentik's API, so this is usually the home-network address.
+    authentik_url: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -64,6 +67,7 @@ class Settings:
             claude_daily=_env_int("PANTRY_CLAUDE_DAILY", 50),
             claude_min_confidence=_env_float("PANTRY_CLAUDE_MIN_CONFIDENCE", 0.85),
             claude_photo_min_confidence=_env_float("PANTRY_CLAUDE_PHOTO_MIN_CONFIDENCE", 0.5),
+            authentik_url=_env("PANTRY_AUTHENTIK_URL"),
         )
 
     @property

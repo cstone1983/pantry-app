@@ -163,6 +163,16 @@ async def save_directory(request: Request):
             whole_page(directory_message="<p class=bad>Authentik didn't accept that token. Nothing was saved.</p>"),
             400,
         )
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        log.warning("Authentik answered %s when checking the token", code)
+        return page(
+            whole_page(
+                directory_message=f"<p class=bad>Authentik answered {code} instead of the user list, so the server "
+                "may be using the wrong Authentik address. Nothing was saved.</p>"
+            ),
+            502,
+        )
     except (httpx.HTTPError, ValueError) as exc:
         log.warning("could not reach Authentik to check the token: %s", type(exc).__name__)
         return page(

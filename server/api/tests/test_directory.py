@@ -114,3 +114,22 @@ def test_page_closes_once_both_keys_are_saved():
     with setup_client() as c:
         text = c.get("/").text
     assert "Client secret" not in text and "name=token" not in text and "page is now closed" in text
+
+
+def test_authentik_address_can_be_set_apart_from_the_issuer(monkeypatch):
+    from pantry.config import settings
+
+    monkeypatch.setattr(settings, "authentik_url", "https://auth.lan.example.test/")
+    assert directory.authentik_url() == "https://auth.lan.example.test"
+
+
+def test_setup_page_says_what_authentik_answered(monkeypatch):
+    def not_found(token, http):
+        req = httpx.Request("GET", "https://auth.example.test/api/v3/core/users/")
+        raise httpx.HTTPStatusError("404", request=req, response=httpx.Response(404, request=req))
+
+    monkeypatch.setattr(directory, "check_token", not_found)
+    with setup_client() as c:
+        resp = c.post("/directory", data={"token": "tok"}, headers={"Origin": f"http://{HOST}"})
+    assert resp.status_code == 502 and "answered 404" in resp.text
+    assert secrets.load_directory_token() is None
