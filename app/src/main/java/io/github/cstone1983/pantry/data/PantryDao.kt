@@ -40,6 +40,10 @@ interface PantryDao {
   @Query("SELECT * FROM barcodes WHERE code = :code AND deleted = 0")
   suspend fun barcode(code: String): BarcodeEntity?
 
+  /** The row for a code even when it was taken off, for syncing. */
+  @Query("SELECT * FROM barcodes WHERE code = :code")
+  suspend fun barcodeAny(code: String): BarcodeEntity?
+
   @Query("SELECT * FROM barcodes WHERE productId = :productId AND deleted = 0 ORDER BY code")
   suspend fun barcodesFor(productId: String): List<BarcodeEntity>
 

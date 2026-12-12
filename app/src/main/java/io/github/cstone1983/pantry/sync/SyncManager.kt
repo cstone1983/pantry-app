@@ -1,0 +1,206 @@
+package io.github.cstone1983.pantry.sync
+
+import androidx.room.InvalidationTracker
+import io.github.cstone1983.pantry.data.ImageStore
+import io.github.cstone1983.pantry.data.PantryDatabase
+import io.github.cstone1983.pantry.data.PantryRepository
+import io.github.cstone1983.pantry.domain.Barcodes
+import io.github.cstone1983.pantry.domain.LookupParser
+import io.github.cstone1983.pantry.domain.LookupResult
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** What the settings screen shows about the household server. */
+data class SyncStatus(
+  val signedIn: Boolean = false,
+  /** Who the server says is signed in, once it has answered. */
+  val user: String? = null,
+  /** This phone's pantry is kept on the server. */
+  val joined: Boolean = false,
+  val running: Boolean = false,
+  val lastSyncedAt: Long? = null,
+  /** Why the last try didn't work, in plain words; null when it did. */
+  val problem: String? = null,
+)
+
+/**
+ * Runs syncing for the whole app: a little after each change, when the app comes to the front,
+ * and on request. Also sends this phone's own photos up and fetches pictures changed elsewhere.
+ */
+class SyncManager(
+  private val db: PantryDatabase,
+  private val repo: PantryRepository,
+  private val images: ImageStore,
+  val auth: AuthManager,
+  serverUrl: () -> String,
+) {
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  val client = ServerClient(serverUrl, { auth.accessToken() })
+  val engine = SyncEngine(db, client)
+  private val runLock = Mutex()
+  private var pending: Job? = null
+
+  private val _status = MutableStateFlow(SyncStatus(signedIn = auth.signedIn.value))
+  val status: StateFlow<SyncStatus> = _status.asStateFlow()
+
+  /** Starts watching for changes. Call once. */
+  fun start() {
+    images.serverFetch = { path -> if (auth.signedIn.value) client.image(path) else null }
+    db.invalidationTracker.addObserver(object : InvalidationTracker.Observer(SyncTables.names.toTypedArray()) {
+      override fun onInvalidated(tables: Set<String>) = requestSync()
+    })
+    scope.launch {
+      auth.signedIn.collect { on -> _status.update { it.copy(signedIn = on, user = if (on) it.user else null) } }
+    }
+    scope.launch {
+      _status.update { it.copy(joined = engine.isJoined()) }
+      requestSync(0)
+    }
+  }
+
+  /** Syncs soon. Several changes close together make one sync. */
+  fun requestSync(delayMs: Long = 3000) {
+    if (!auth.signedIn.value) return
+    pending?.cancel()
+    pending = scope.launch {
+      delay(delayMs)
+      if (engine.isJoined()) runCatching { syncNow() }
+    }
+  }
+
+  /** Syncs now. Returns null when it worked, else why not. */
+  suspend fun syncNow(): String? = runLock.withLock {
+    if (!engine.isJoined()) return@withLock "This phone isn't using the household server yet"
+    _status.update { it.copy(running = true) }
+    val problem = try {
+      uploadPhotos()
+      val report = engine.sync()
+      afterSync(report)
+      null
+    } catch (e: Exception) {
+      explain(e)
+    }
+    _status.update {
+      it.copy(running = false, problem = problem, lastSyncedAt = if (problem == null) System.currentTimeMillis() else it.lastSyncedAt)
+    }
+    problem
+  }
+
+  /** Asks the server who is signed in, to show it. */
+  suspend fun refreshUser(): String? = try {
+    val name = client.me().optString("username").ifBlank { null }
+    _status.update { it.copy(user = name, problem = null) }
+    null
+  } catch (e: Exception) {
+    explain(e).also { p -> _status.update { it.copy(problem = p) } }
+  }
+
+  /** How many live rows the server has per table, or null when it can't be reached. */
+  suspend fun serverCounts(): Map<String, Int>? = runCatching { engine.serverCounts() }.getOrNull()
+
+  /**
+   * First time with an empty server: sends this whole pantry up, then checks that the server
+   * has as many places, items, codes, batches and list lines as the phone.
+   */
+  suspend fun moveToServer(): String = runLock.withLock {
+    try {
+      if (!engine.joinEmptyServer()) return@withLock "The household server already has a pantry. Use that one on this phone instead."
+      _status.update { it.copy(joined = true, running = true) }
+      uploadPhotos()
+      afterSync(engine.sync())
+      val here = engine.localCounts()
+      val there = engine.serverCounts()
+      _status.update { it.copy(running = false, problem = null, lastSyncedAt = System.currentTimeMillis()) }
+      if (here == there) "Your pantry is on the household server: ${here[SyncTables.PRODUCTS]} items, all checked."
+      else "Sent, but the counts don't match yet (phone ${describe(here)}; server ${describe(there)}). Tap Sync now to try again."
+    } catch (e: Exception) {
+      val p = explain(e)
+      _status.update { it.copy(running = false, problem = p) }
+      "Couldn't move it: $p"
+    }
+  }
+
+  /** Takes the household's pantry on this phone, in place of what is here. Back up first. */
+  suspend fun useHouseholdPantry(): String = runLock.withLock {
+    try {
+      _status.update { it.copy(running = true) }
+      val report = engine.replaceWithServer()
+      afterSync(report)
+      _status.update { it.copy(joined = true, running = false, problem = null, lastSyncedAt = System.currentTimeMillis()) }
+      "This phone now uses the household pantry: ${engine.localCounts()[SyncTables.PRODUCTS]} items."
+    } catch (e: Exception) {
+      val p = explain(e)
+      _status.update { it.copy(running = false, problem = p) }
+      "Couldn't get the household pantry: $p. Nothing on this phone changed."
+    }
+  }
+
+  /** Stops using the server on this phone. What is on the phone stays. */
+  suspend fun signOut() = runLock.withLock {
+    pending?.cancel()
+    auth.signOut()
+    _status.update { SyncStatus() .copy(joined = engine.isJoined()) }
+  }
+
+  fun onSignedIn() {
+    scope.launch {
+      refreshUser()
+      requestSync(0)
+    }
+  }
+
+  /** The server's answer for a barcode. Throws when the server can't be used, so the phone asks by itself. */
+  suspend fun lookup(code: String): LookupResult? {
+    if (!auth.signedIn.value) throw NotSignedIn()
+    val forms = Barcodes.lookupForms(code).filter { it.length in 6..14 && it.all(Char::isDigit) }.take(3)
+    if (forms.isEmpty()) throw IOException("Not a barcode the server looks up")
+    for (form in forms) {
+      LookupParser.parseServer(client.lookup(form))?.let { return it }
+    }
+    return null
+  }
+
+  private suspend fun uploadPhotos() {
+    for ((productId, file) in repo.photosToUpload { images.exists(it) }) {
+      val f = images.file(file) ?: continue
+      val path = client.uploadImage(f)
+      repo.setUploadedImage(productId, file, path)
+    }
+  }
+
+  private suspend fun afterSync(report: SyncReport) {
+    report.filesToDelete.forEach { images.delete(it) }
+    for (id in report.picturesToFetch) {
+      val p = repo.dao.product(id) ?: continue
+      val url = p.imageUrl ?: continue
+      val temp = images.download(url) ?: continue
+      val name = images.adopt(temp, id) ?: continue.also { temp.delete() }
+      images.delete(repo.setLocalImageFile(id, name, url))
+    }
+  }
+
+  private fun describe(counts: Map<String, Int>) =
+    "${counts[SyncTables.PRODUCTS]} items, ${counts[SyncTables.BATCHES]} batches, ${counts[SyncTables.LIST_ITEMS]} list lines"
+
+  private fun explain(e: Exception): String = when (e) {
+    is NotSignedIn -> "Sign in to the household server"
+    is ServerError -> when (e.status) {
+      401 -> "Sign in again"
+      403 -> "This account isn't allowed on the household server"
+      else -> e.message ?: "The household server had a problem"
+    }
+    is IOException -> "Couldn't reach the household server"
+    else -> e.message ?: "Something went wrong"
+  }
+}

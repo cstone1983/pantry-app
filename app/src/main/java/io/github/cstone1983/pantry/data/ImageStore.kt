@@ -49,8 +49,18 @@ class ImageStore(
 
   fun exists(name: String): Boolean = file(name) != null
 
-  /** Downloads an Open Food Facts picture to a temporary file. Null when it can't. */
+  /** Fetches a picture from the household server (signed in); set by the app. */
+  @Volatile var serverFetch: (suspend (String) -> ByteArray?)? = null
+
+  /**
+   * Downloads a picture to a temporary file: an Open Food Facts address, or the household
+   * server's `/images/<id>`. Null when it can't.
+   */
   suspend fun download(url: String): File? = withContext(Dispatchers.IO) {
+    if (ServerPictures.isServerPath(url)) {
+      val bytes = runCatching { serverFetch?.invoke(url) }.getOrNull() ?: return@withContext null
+      return@withContext runCatching { writeTemp(normalize(bytes) ?: return@runCatching null) }.getOrNull()
+    }
     if (!ImageUrls.isAllowed(url)) return@withContext null
     val bytes = runCatching {
       val c = URL(url).openConnection() as HttpURLConnection

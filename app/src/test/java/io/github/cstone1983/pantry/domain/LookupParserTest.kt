@@ -1,5 +1,6 @@
 package io.github.cstone1983.pantry.domain
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -116,5 +117,29 @@ class LookupParserTest {
     assertEquals(640 to 480, ImageScaling.fit(1280, 960, 640))
     assertEquals(360 to 640, ImageScaling.fit(1080, 1920, 640))
     assertEquals(300 to 200, ImageScaling.fit(300, 200, 640))
+  }
+
+  @Test fun householdServerAnswer() {
+    val o = JSONObject(
+      """{"code":"0041196910759","found":true,"name":"Crushed Tomatoes","brand":"Cento","size":"28 oz",
+        "categories":["en:canned-foods","en:crushed-tomatoes"],"image":"/images/0123456789abcdef0123456789abcdef",
+        "source":"Kroger","credit":"Kroger","cached":false}""",
+    )
+    val r = LookupParser.parseServer(o)!!
+    assertEquals("Crushed Tomatoes", r.name)
+    assertEquals("Cento", r.brand)
+    assertEquals("28 oz", r.size)
+    assertEquals("canned", r.categoryId)
+    assertEquals("Kroger", r.source)
+    assertEquals("/images/0123456789abcdef0123456789abcdef", r.imageUrl)
+  }
+
+  @Test fun householdServerNotFoundOrOddPicture() {
+    assertNull(LookupParser.parseServer(JSONObject("""{"code":"1","found":false}""")))
+    assertNull(LookupParser.parseServer(JSONObject("""{"found":true,"name":""}""")))
+    val r = LookupParser.parseServer(JSONObject("""{"found":true,"name":"Rice","brand":null,"image":"https://elsewhere.example/x.jpg"}"""))!!
+    assertNull(r.brand)
+    assertNull(r.imageUrl)
+    assertEquals("Household server", r.source)
   }
 }

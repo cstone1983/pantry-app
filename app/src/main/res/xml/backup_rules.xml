@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backups on Android 11 and older. The household-server sign-in (auth.xml) is left out. -->
+<full-backup-content>
+  <include domain="database" path="." />
+  <include domain="sharedpref" path="." />
+  <include domain="file" path="product_images/" />
+  <exclude domain="sharedpref" path="auth.xml" />
+</full-backup-content>

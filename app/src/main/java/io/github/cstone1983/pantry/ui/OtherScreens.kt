@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cstone1983.pantry.data.LocationEntity
 import io.github.cstone1983.pantry.domain.LocationKind
+import io.github.cstone1983.pantry.sync.ServerAddress
 import io.github.cstone1983.pantry.work.ExpiryWorker
 import java.text.DateFormat
 import java.time.LocalDate
@@ -185,9 +186,11 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         runCatching { ExpiryWorker.schedule(context, s, replace = true) }
       }, Modifier.fillMaxWidth())
 
+      HouseholdServerSection(vm)
+
       Text("Backup", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
       Text(
-        "Everything is stored on this phone for now. Save a backup now and then, and before moving to a new phone.",
+        "Save a backup now and then, and before moving to a new phone.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -198,8 +201,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
 
       Text("Pictures", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
       Text(
-        "New scans get a photo from Open Food Facts when it has one. This fetches photos for items scanned " +
-          "before, and again after restoring a backup. Your own photos are kept on this phone only.",
+        "New scans get a photo when one is found. This fetches photos for items scanned before, and again " +
+          "after restoring a backup. Your own photos stay on this phone, and on the household server when you use it.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       OutlinedButton(enabled = bulkPictures == null, onClick = { vm.fetchMissingPictures() }) {
@@ -210,7 +213,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
       Text(
         "Product names, categories and photos come from Open Food Facts (openfoodfacts.org), made by its " +
           "contributors. The data is shared under the Open Database License and the photos under " +
-          "Creative Commons Attribution-ShareAlike (CC BY-SA). Items it doesn't know may be named from UPCitemdb. " +
+          "Creative Commons Attribution-ShareAlike (CC BY-SA). Items it doesn't know may be named from UPCitemdb, " +
+          "or, through the household server, from Kroger's product catalog. " +
           "The Figtree font is by Erik Kennedy, under the SIL Open Font License.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -236,4 +240,91 @@ private suspend fun writeText(context: Context, uri: Uri, text: String): Boolean
   runCatching {
     context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } != null
   }.getOrDefault(false)
+}
+
+private enum class JoinStep { MOVE, SWITCH_WITH_BACKUP, SWITCH }
+
+/** Sign-in to the household server, and moving to or joining the shared pantry. */
+@Composable
+private fun HouseholdServerSection(vm: MainViewModel) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val s = vm.settings
+  val sync by vm.syncStatus.collectAsStateWithLifecycle()
+  var address by remember { mutableStateOf(s.serverUrl) }
+  var step by remember { mutableStateOf<JoinStep?>(null) }
+  val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> vm.finishSignIn(r.data) }
+  val backupThenSwitch = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    if (uri != null) scope.launch {
+      if (writeText(context, uri, vm.exportBackup())) vm.useHouseholdPantry() else vm.say("Couldn't save the backup, so nothing changed")
+    }
+  }
+  val muted = MaterialTheme.colorScheme.onSurfaceVariant
+  val clock = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+
+  Text("Household server", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+  if (!sync.signedIn) {
+    Text(
+      "Sign in to share one pantry between phones and to look up barcodes through your own server.",
+      style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+    OutlinedTextField(address, { address = it }, label = { Text("Server address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    Button(onClick = {
+      val clean = ServerAddress.clean(address)
+      if (clean == null) {
+        vm.say("Use an https address, like https://pantry.example.com")
+      } else {
+        s.serverUrl = clean
+        address = clean
+        scope.launch { vm.signInIntent()?.let { signIn.launch(it) } }
+      }
+    }) { Text("Sign in") }
+    return
+  }
+
+  Text("Signed in" + (sync.user?.let { " as $it" } ?: "") + " to ${s.serverUrl.removePrefix("https://")}")
+  if (!sync.joined) {
+    Text(
+      "This phone's pantry isn't shared yet. Lookups already go through the server.",
+      style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+    Button(enabled = !sync.running, onClick = {
+      scope.launch {
+        step = when (vm.serverHasPantry()) {
+          null -> null.also { vm.say("Couldn't reach the household server") }
+          false -> JoinStep.MOVE
+          true -> if (vm.phoneHasItems()) JoinStep.SWITCH_WITH_BACKUP else JoinStep.SWITCH
+        }
+      }
+    }) { Text(if (sync.running) "Working…" else "Share this pantry") }
+  } else {
+    val line = when {
+      sync.running -> "Syncing…"
+      sync.problem != null -> sync.problem!!
+      sync.lastSyncedAt != null -> "Shared with the household. Last synced at ${clock.format(Date(sync.lastSyncedAt!!))}."
+      else -> "Shared with the household."
+    }
+    Text(line, style = MaterialTheme.typography.bodySmall, color = if (sync.problem != null && !sync.running) MaterialTheme.colorScheme.error else muted)
+    OutlinedButton(enabled = !sync.running, onClick = { vm.syncNow() }) { Text("Sync now") }
+  }
+  TextButton(onClick = { vm.signOut() }) { Text("Sign out") }
+
+  when (step) {
+    JoinStep.MOVE -> ConfirmDialog(
+      "Move your pantry to the server?",
+      "Everything on this phone goes to the household server, and from then on changes are shared. It all stays on this phone too.",
+      "Move it", onDismiss = { step = null },
+    ) { vm.moveToServer() }
+    JoinStep.SWITCH_WITH_BACKUP -> ConfirmDialog(
+      "Use the household pantry?",
+      "The server already has a pantry, and it replaces what's on this phone. You'll save a backup of this phone first.",
+      "Save backup", onDismiss = { step = null },
+    ) { backupThenSwitch.launch("pantry-backup-${LocalDate.now()}.json") }
+    JoinStep.SWITCH -> ConfirmDialog(
+      "Use the household pantry?",
+      "The server already has a pantry. This phone will use it from now on.",
+      "Use it", onDismiss = { step = null },
+    ) { vm.useHouseholdPantry() }
+    null -> {}
+  }
 }

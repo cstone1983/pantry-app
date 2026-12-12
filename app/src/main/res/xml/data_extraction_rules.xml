@@ -1,13 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The household-server sign-in (auth.xml) is left out: a restored phone signs in again. -->
 <data-extraction-rules>
   <cloud-backup>
     <include domain="database" path="." />
     <include domain="sharedpref" path="." />
     <include domain="file" path="product_images/" />
+    <exclude domain="sharedpref" path="auth.xml" />
   </cloud-backup>
   <device-transfer>
     <include domain="database" path="." />
     <include domain="sharedpref" path="." />
     <include domain="file" path="product_images/" />
+    <exclude domain="sharedpref" path="auth.xml" />
   </device-transfer>
 </data-extraction-rules>

@@ -476,7 +476,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   /** Gets the item's photo from Open Food Facts: its known address, else a lookup of its barcodes. */
   fun fetchPicture(productId: String) = viewModelScope.launch {
     val ok = fetchPictureNow(productId)
-    say(if (ok) "Picture from Open Food Facts saved" else "Open Food Facts has no picture of this item")
+    say(if (ok) "Picture saved" else "No picture found for this item")
   }
 
   private fun fetchPictureFrom(productId: String, url: String) = viewModelScope.launch {
@@ -494,7 +494,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
       }.distinct()
       for (url in candidates) if (savePicture(productId, url)) return true
       for (code in codes ?: repo.dao.barcodesFor(productId).map { it.code }) {
-        val url = runCatching { pantry.lookup.lookupOpenFoodFacts(code) }.getOrNull()?.imageUrl ?: continue
+        val url = runCatching { pantry.lookup.lookupPicture(code) }.getOrNull() ?: continue
         if (url !in candidates && savePicture(productId, url)) return true
       }
       return false
@@ -506,7 +506,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   private suspend fun savePicture(productId: String, url: String): Boolean {
     val temp = images.download(url) ?: return false
     val name = images.adopt(temp, productId) ?: return false.also { temp.delete() }
-    val old = repo.setImage(productId, name, IMAGE_OPEN_FOOD_FACTS, url)
+    val known = repo.dao.product(productId)?.imageUrl == url
+    // The item's own known picture, fetched again for this phone: only the file is new.
+    val old = if (known) repo.setLocalImageFile(productId, name, url) else repo.setImage(productId, name, IMAGE_OPEN_FOOD_FACTS, url)
     images.delete(old)
     return true
   }
@@ -533,6 +535,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
       }
     }
   }
+
+  // ---- Household server ----
+
+  val sync = pantry.sync
+  val syncStatus = sync.status
+
+  /** The sign-in screen, or null (with a message) when the sign-in server can't be reached. */
+  suspend fun signInIntent(): android.content.Intent? = runCatching { sync.auth.signInIntent() }
+    .onFailure { say("Couldn't reach the sign-in page. Check the connection and try again.") }
+    .getOrNull()
+
+  fun finishSignIn(data: android.content.Intent?) = viewModelScope.launch {
+    val problem = sync.auth.finishSignIn(data)
+    if (problem == null) {
+      say("Signed in")
+      sync.onSignedIn()
+    } else {
+      say("Not signed in: $problem")
+    }
+  }
+
+  fun syncNow() = viewModelScope.launch { say(sync.syncNow() ?: "Up to date") }
+
+  fun moveToServer() = viewModelScope.launch { say(sync.moveToServer()) }
+
+  fun useHouseholdPantry() = viewModelScope.launch { say(sync.useHouseholdPantry()) }
+
+  fun signOut() = viewModelScope.launch {
+    sync.signOut()
+    say("Signed out. Everything stays on this phone.")
+  }
+
+  /** Whether the server already has a pantry: null when it can't be reached. */
+  suspend fun serverHasPantry(): Boolean? = sync.serverCounts()?.values?.any { it > 0 }
+
+  /** This phone has items of its own worth keeping (not just the three starting places). */
+  suspend fun phoneHasItems(): Boolean = repo.dao.products().isNotEmpty() || repo.dao.listItems().isNotEmpty()
 
   // ---- Backup ----
 

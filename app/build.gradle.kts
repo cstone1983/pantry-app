@@ -17,6 +17,8 @@ android {
     // "<versionName>.<run>". Keep versionName plain dotted numbers and versionCode below 1000.
     versionCode = 1
     versionName = "0.1"
+    // Where Authentik sends the sign-in back: io.github.cstone1983.pantry:/oauth2redirect
+    manifestPlaceholders["appAuthRedirectScheme"] = "io.github.cstone1983.pantry"
   }
 
   buildTypes {
@@ -68,6 +70,9 @@ dependencies {
   ksp("androidx.room:room-compiler:2.7.0")
 
   implementation("androidx.work:work-runtime-ktx:2.10.1")
+
+  // Sign-in to the household server (Authentik, OAuth with PKCE) in the phone's browser.
+  implementation("net.openid:appauth:0.11.1")
 
   implementation("androidx.camera:camera-camera2:1.5.0")
   implementation("androidx.camera:camera-lifecycle:1.5.0")

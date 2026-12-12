@@ -9,18 +9,37 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Looks up an unknown barcode: Open Food Facts first (free, open data), then UPCitemdb's free
- * trial endpoint as a backup for things that aren't food. Only runs for codes the app hasn't
- * seen; once named, a code is answered from the phone's own memory.
+ * Looks up an unknown barcode. When the phone is signed in to the household server, the server
+ * answers (it asks Open Food Facts, Kroger and UPCitemdb, and remembers what it found). Without
+ * the server, or when it can't be reached, the phone asks Open Food Facts (free, open data) and
+ * then UPCitemdb's free trial endpoint itself. Only runs for codes the app hasn't seen; once
+ * named, a code is answered from the phone's own memory.
+ *
+ * [server] throws when the server can't answer (signed out, offline); that falls back here.
  */
-class ProductLookup(private val timeoutMs: Int = 6000) {
+class ProductLookup(
+  private val timeoutMs: Int = 6000,
+  private val server: (suspend (String) -> LookupResult?)? = null,
+) {
   suspend fun lookup(code: String): LookupResult? = withContext(Dispatchers.IO) {
+    if (server != null) {
+      val answer = runCatching { server.invoke(code) }
+      if (answer.isSuccess) return@withContext answer.getOrNull()
+    }
     lookupOpenFoodFacts(code)?.let { return@withContext it }
     for (form in Barcodes.lookupForms(code).filter { it.all(Char::isDigit) }) {
       get("https://api.upcitemdb.com/prod/trial/lookup?upc=$form")
         ?.let(LookupParser::parseUpcItemDb)?.let { return@withContext it }
     }
     null
+  }
+
+  /** A photo for a known item: the household server's, else Open Food Facts'. */
+  suspend fun lookupPicture(code: String): String? = withContext(Dispatchers.IO) {
+    if (server != null) {
+      runCatching { server.invoke(code) }.getOrNull()?.imageUrl?.let { return@withContext it }
+    }
+    lookupOpenFoodFacts(code)?.imageUrl
   }
 
   /** Open Food Facts only: its answer is the one that can carry a photo. */

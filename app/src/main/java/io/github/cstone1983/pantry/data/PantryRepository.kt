@@ -154,6 +154,35 @@ class PantryRepository(val db: PantryDatabase, private val clock: Clock = Clock.
     }
 
   /**
+   * Puts a downloaded copy of the item's known picture in place. Only the phone's own file
+   * changes, so nothing goes to the household server. A copy that came from the server is
+   * noted, so it isn't sent back up as a new photo.
+   */
+  suspend fun setLocalImageFile(productId: String, imageFile: String, fromUrl: String?): String? = db.withTransaction {
+    val p = dao.product(productId) ?: return@withTransaction null
+    dao.upsertProduct(p.copy(imageFile = imageFile))
+    if (fromUrl != null && ServerPictures.isServerPath(fromUrl)) db.syncDao().put("img:$imageFile", fromUrl)
+    p.imageFile?.takeIf { it != imageFile }
+  }
+
+  /** Records where the household server keeps this item's own photo, once it is uploaded. */
+  suspend fun setUploadedImage(productId: String, imageFile: String, serverPath: String) = db.withTransaction {
+    val p = dao.product(productId) ?: return@withTransaction
+    db.syncDao().put("img:$imageFile", serverPath)
+    if (p.imageFile == imageFile) dao.upsertProduct(p.copy(imageUrl = serverPath, updatedAt = now()))
+  }
+
+  /** Own photos on this phone that the household server doesn't have yet. */
+  suspend fun photosToUpload(fileExists: (String) -> Boolean): List<Pair<String, String>> {
+    val sync = db.syncDao()
+    return dao.products().mapNotNull { p ->
+      val file = p.imageFile ?: return@mapNotNull null
+      if (p.imageSource != IMAGE_OWN || !fileExists(file)) return@mapNotNull null
+      if (sync.get("img:$file") != null) null else p.id to file
+    }
+  }
+
+  /**
    * Items that should get a picture from Open Food Facts: scanned items that never had one, and
    * Open Food Facts pictures whose file is gone (a restored backup, a new phone). Skips items
    * with their own photo and items whose picture was taken off by hand.
@@ -165,7 +194,8 @@ class PantryRepository(val db: PantryDatabase, private val clock: Clock = Clock.
       when {
         file != null && fileExists(file) -> null
         p.imageSource == IMAGE_NONE -> null
-        file != null && p.imageSource == IMAGE_OWN -> null
+        // An own photo can only come back from the household server's copy.
+        file != null && p.imageSource == IMAGE_OWN && !ServerPictures.isServerPath(p.imageUrl) -> null
         p.imageUrl != null -> PictureJob(p.id, p.imageUrl, emptyList())
         codes[p.id].isNullOrEmpty() -> null
         else -> PictureJob(p.id, null, codes.getValue(p.id))

@@ -2,6 +2,7 @@ package io.github.cstone1983.pantry
 
 import android.content.Context
 import io.github.cstone1983.pantry.domain.ScanMode
+import io.github.cstone1983.pantry.sync.ServerAddress
 
 /** Small preferences kept on the phone. */
 class Settings(context: Context) {
@@ -33,4 +34,9 @@ class Settings(context: Context) {
   var askedNotifications: Boolean
     get() = prefs.getBoolean("askedNotifications", false)
     set(v) = prefs.edit().putBoolean("askedNotifications", v).apply()
+
+  /** The household server's address (https). */
+  var serverUrl: String
+    get() = prefs.getString("serverUrl", null) ?: ServerAddress.DEFAULT
+    set(v) = prefs.edit().putString("serverUrl", v).apply()
 }

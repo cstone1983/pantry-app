@@ -9,7 +9,10 @@ data class LookupResult(
   val size: String?,
   val categoryId: String,
   val source: String,
-  /** A front photo of the pack (Open Food Facts only), checked by [ImageUrls.isAllowed]. */
+  /**
+   * A front photo of the pack: an Open Food Facts address checked by [ImageUrls.isAllowed], or the
+   * household server's own copy (`/images/<id>`).
+   */
   val imageUrl: String? = null,
 )
 
@@ -62,6 +65,21 @@ object LookupParser {
       }
     }
     return (direct + selected).firstOrNull { ImageUrls.isAllowed(it) }
+  }
+
+  /**
+   * The household server's `/lookup/<code>` answer. Its picture is the server's own copy, named
+   * like `/images/<id>`; anything else is left out.
+   */
+  fun parseServer(o: JSONObject): LookupResult? {
+    if (!o.optBoolean("found")) return null
+    val name = o.optString("name", "").trim().takeIf { it.isNotEmpty() && it != "null" } ?: return null
+    fun text(k: String) = if (o.isNull(k)) null else o.optString(k, "").trim().ifEmpty { null }
+    val tags = buildList {
+      o.optJSONArray("categories")?.let { a -> for (i in 0 until a.length()) add(a.optString(i)) }
+    }
+    val image = text("image")?.takeIf { Regex("^/images/[0-9a-f]{32}$").matches(it) }
+    return LookupResult(name, text("brand"), text("size"), guessFromTags(tags, name), text("source") ?: "Household server", image)
   }
 
   /** UPCitemdb `/prod/trial/lookup?upc=<code>`. */
