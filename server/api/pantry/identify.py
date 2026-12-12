@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import io
+import html
 import logging
 import re
 from typing import Any
@@ -18,7 +19,7 @@ import httpx
 from PIL import Image, ImageOps
 from psycopg.types.json import Jsonb
 
-from . import VERSION, db, lookup
+from . import VERSION, db, images, lookup
 from .config import settings
 
 log = logging.getLogger("pantry.identify")
@@ -28,6 +29,8 @@ SOURCE_BARCODE = "Claude (barcode)"
 SOURCE_PHOTO = "Claude (photo)"
 CREDIT = "Identified by Claude, confirmed by you"
 CREDIT_FOUND_AT = "Identified by Claude from {host}, confirmed by you"
+# The page Claude found a barcode on is read once more here, only to check that its picture is on it.
+MAX_PAGE = 2 * 1024 * 1024
 # Barcode lookups let Claude search the web, so it can take longer than a photo read.
 HOOK_TIMEOUT = 140
 _HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -149,6 +152,43 @@ def _fill(answer: dict, body: dict, min_confidence: float, need_page: bool = Fal
     return answer
 
 
+def _page_text(url: str, client: httpx.Client) -> str:
+    """The page at `url` (public https only, no redirects to elsewhere), or "" if it can't be read."""
+    if not images.url_allowed(url):
+        return ""
+    try:
+        with client.stream("GET", url, follow_redirects=False, timeout=15,
+                           headers={"User-Agent": f"PantryServer/{VERSION}"}) as resp:
+            if resp.status_code != 200:
+                return ""
+            body = bytearray()
+            for chunk in resp.iter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_PAGE:
+                    return ""
+        return body.decode(resp.encoding or "utf-8", errors="replace")
+    except httpx.HTTPError as exc:
+        log.info("could not read the page %s (%s)", urlsplit(url).hostname, type(exc).__name__)
+        return ""
+
+
+def picture_from_page(page_url: str, picture_url: Any, client: httpx.Client) -> str | None:
+    """Keep the product picture Claude named, but only if the page it found the barcode on shows it.
+
+    Returns `/images/<id>` for the server's own copy, or None."""
+    if not page_url or not isinstance(picture_url, str):
+        return None
+    picture = picture_url.strip()
+    if not picture.startswith("https://") or len(picture) > 1000 or not images.url_allowed(picture):
+        return None
+    page = _page_text(page_url, client)
+    if not page or (picture not in page and html.escape(picture, quote=True) not in page):
+        log.info("picture not on the page Claude named (%s)", urlsplit(page_url).hostname)
+        return None
+    image_id = images.download(picture, client, KEY)
+    return f"/images/{image_id}" if image_id else None
+
+
 def _remember(code: str, mode: str, answer: dict) -> None:
     stored = {k: v for k, v in answer.items() if k != "cached"}
     try:
@@ -192,6 +232,8 @@ def by_barcode(code: str, client: httpx.Client) -> dict:
         return cached
     body = _ask({"mode": "barcode", "barcode": code, "hints": _hints(code)}, client)
     answer = _fill(blank_answer(code, "barcode"), body, settings.claude_min_confidence, need_page=True)
+    if answer["known"]:
+        answer["image"] = picture_from_page(answer["found_at"], body.get("image_url"), client)
     _remember(code, "barcode", answer)
     return answer
 

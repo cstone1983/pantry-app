@@ -362,8 +362,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     _newItem.value = when {
       // Not set up, used up for today, or the server can't be reached: leave Claude out quietly.
       a == null -> now.copy(claude = ClaudeStep.OFF)
-      a.known -> now.copy(claude = ClaudeStep.ANSWERED, claudeAnswer = a)
+      a.known -> now.copy(claude = ClaudeStep.ANSWERED, claudeAnswer = a, fetchingPicture = a.image != null)
       else -> now.copy(claude = ClaudeStep.NEEDS_PHOTO)
+    }
+    // The product picture from the page Claude found the barcode on (the server's own copy).
+    val picture = a?.takeIf { it.known }?.image ?: return
+    val file = images.download(picture)
+    val after = _newItem.value
+    if (after != null && after.code == code && after.claudeAnswer == a) {
+      _newItem.value = after.copy(downloaded = file ?: after.downloaded, fetchingPicture = false)
+    } else {
+      file?.delete()
     }
   }
 
@@ -414,7 +423,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   fun turnDownClaudeAnswer() {
     val now = _newItem.value ?: return
     val fromPhoto = now.claudeAnswer?.fromPhoto == true
-    _newItem.value = now.copy(claude = if (fromPhoto) ClaudeStep.TURNED_DOWN else ClaudeStep.NEEDS_PHOTO, claudeAnswer = null)
+    // Claude is only asked when no lookup found the item, so a downloaded picture here came with its answer.
+    val dropPicture = !fromPhoto && now.found == null && now.downloaded != null
+    if (dropPicture) now.downloaded?.delete()
+    _newItem.value = now.copy(
+      claude = if (fromPhoto) ClaudeStep.TURNED_DOWN else ClaudeStep.NEEDS_PHOTO,
+      claudeAnswer = null,
+      downloaded = if (dropPicture) null else now.downloaded,
+      fetchingPicture = if (!fromPhoto && now.found == null) false else now.fetchingPicture,
+    )
   }
 
   /** After the owner saved an item with Claude's answer, the server remembers it for this barcode. */
