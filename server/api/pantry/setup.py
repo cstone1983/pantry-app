@@ -33,7 +33,7 @@ def page(body: str, status: int = 200) -> HTMLResponse:
         f"<meta name=robots content=noindex><title>Pantry server keys</title><style>{STYLE}</style></head>"
         f"<body>{body}</body></html>",
         status_code=status,
-        headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"},
+        headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin"},
     )
 
 
@@ -56,15 +56,24 @@ def form(message: str = "") -> str:
     )
 
 
+def same_page(request: Request, host: str) -> bool:
+    """True when the form post came from this page. Browsers send Origin "null" when a page
+    hides its address (an older copy of this page did), so the browser's own same-origin flag
+    counts too; a post from any other site carries neither."""
+    origin = request.headers.get("origin")
+    if origin and origin != "null":
+        return urlsplit(origin).netloc.lower() == host
+    return request.headers.get("sec-fetch-site", "").lower() == "same-origin"
+
+
 @app.middleware("http")
 async def home_network_only(request: Request, call_next):
     host = (request.headers.get("host") or "").lower()
     if not settings.setup_hosts or host not in [h.lower() for h in settings.setup_hosts]:
         return PlainTextResponse("Not found", status_code=404)
-    if request.method == "POST":
-        origin = request.headers.get("origin")
-        if origin is None or urlsplit(origin).netloc.lower() != host:
-            return PlainTextResponse("This form only works from its own page", status_code=403)
+    if request.method == "POST" and not same_page(request, host):
+        log.info("key page: refused a form post that didn't come from this page")
+        return PlainTextResponse("This form only works from its own page", status_code=403)
     return await call_next(request)
 
 
@@ -84,11 +93,13 @@ async def save(request: Request):
     client_id = (fields.get("client_id") or [""])[0].strip()
     client_secret = (fields.get("client_secret") or [""])[0].strip()
     if not client_id or not client_secret or len(client_id) > 200 or len(client_secret) > 200:
+        log.info("key page: a box was empty")
         return page(form("<p class=bad>Fill in both boxes.</p>"), status=400)
     try:
         with httpx.Client(timeout=15) as http:
             Kroger.fetch_token(client_id, client_secret, http)
     except PermissionError:
+        log.info("key page: Kroger did not accept the keys")
         return page(form("<p class=bad>Kroger didn't accept that client ID and secret. Nothing was saved.</p>"), 400)
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         log.warning("could not reach Kroger to check the keys: %s", type(exc).__name__)

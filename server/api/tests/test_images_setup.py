@@ -51,7 +51,28 @@ def test_setup_refuses_posts_from_other_pages():
         assert resp.status_code == 403
         resp = c.post("/kroger", data={"client_id": "a", "client_secret": "b"})
         assert resp.status_code == 403
+        resp = c.post("/kroger", data={"client_id": "a", "client_secret": "b"}, headers={"Origin": "null"})
+        assert resp.status_code == 403
+        resp = c.post(
+            "/kroger", data={"client_id": "a", "client_secret": "b"},
+            headers={"Origin": "null", "Sec-Fetch-Site": "cross-site"},
+        )
+        assert resp.status_code == 403
     assert secrets.load_kroger() is None
+
+
+def test_setup_accepts_its_own_form_when_the_browser_hides_the_origin(monkeypatch):
+    monkeypatch.setattr(setup.Kroger, "fetch_token", staticmethod(lambda cid, sec, client: "token"))
+    with setup_client() as c:
+        page = c.get("/")
+        assert page.headers["referrer-policy"] == "same-origin"
+        resp = c.post(
+            "/kroger", data={"client_id": "id", "client_secret": "secret"},
+            headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"},
+        )
+        assert resp.status_code == 200
+        assert "Kroger keys are saved" in resp.text
+    assert secrets.load_kroger() is not None
 
 
 def test_setup_saves_checked_keys_then_closes(monkeypatch):
