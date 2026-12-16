@@ -103,6 +103,7 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import io.github.cstone1983.pantry.domain.Barcodes
 import io.github.cstone1983.pantry.domain.Categories
 import io.github.cstone1983.pantry.domain.ClaudeAnswer
 import io.github.cstone1983.pantry.domain.ExpiryChoice
@@ -662,7 +663,11 @@ private fun ClaudePanel(vm: MainViewModel, pending: NewItemState, onUse: (Claude
       }
       ClaudeStep.NEEDS_PHOTO -> {
         Text(
-          "Claude couldn't find this barcode online. Take a photo of the front and Claude will read the label.",
+          if (Barcodes.serverForm(pending.code) == null) {
+            "This isn't a standard product barcode, so it can't be looked up online. Take a photo of the front and Claude will read the label."
+          } else {
+            "Claude couldn't find this barcode online. Take a photo of the front and Claude will read the label."
+          },
           style = MaterialTheme.typography.bodySmall,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -699,6 +704,10 @@ private fun ClaudePanel(vm: MainViewModel, pending: NewItemState, onUse: (Claude
         style = MaterialTheme.typography.bodySmall, color = muted,
       )
       ClaudeStep.FAILED -> Text(pending.claudeProblem ?: "Couldn't reach Claude.", style = MaterialTheme.typography.bodySmall, color = muted)
+      ClaudeStep.SIGNED_OUT -> Text(
+        "Sign in to the household server in Settings and Claude can name it from a photo of the front.",
+        style = MaterialTheme.typography.bodySmall, color = muted,
+      )
       ClaudeStep.OFF, ClaudeStep.TURNED_DOWN -> Unit
     }
   }
@@ -772,8 +781,10 @@ internal fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSt
             category = a.categoryId
             if (a.count > 0) count = a.count
           }, frontPhoto = frontPhoto)
-          // With no barcode, a new photo is a new question for Claude, not just a new picture.
-          if (!pending.lookingUp) NewItemPicture(vm, pending, category, if (pending.noBarcode) frontPhoto else photos)
+          // With no barcode, or while Claude waits for a photo of the front, a new photo is a new
+          // question for Claude, not just a new picture.
+          val askWithPhoto = pending.noBarcode || pending.claude == ClaudeStep.NEEDS_PHOTO
+          if (!pending.lookingUp) NewItemPicture(vm, pending, category, if (askWithPhoto) frontPhoto else photos)
           OutlinedTextField(
             name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

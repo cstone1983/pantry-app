@@ -19,6 +19,7 @@ import io.github.cstone1983.pantry.data.PutAwayLine
 import io.github.cstone1983.pantry.domain.Barcodes
 import io.github.cstone1983.pantry.domain.Categories
 import io.github.cstone1983.pantry.domain.ClaudeAnswer
+import io.github.cstone1983.pantry.domain.ClaudeStart
 import io.github.cstone1983.pantry.domain.ExpiryChoice
 import io.github.cstone1983.pantry.domain.Household
 import io.github.cstone1983.pantry.domain.Level
@@ -29,6 +30,7 @@ import io.github.cstone1983.pantry.domain.ScanMode
 import io.github.cstone1983.pantry.domain.ScanModes
 import io.github.cstone1983.pantry.domain.TextSize
 import io.github.cstone1983.pantry.domain.ThemeChoice
+import io.github.cstone1983.pantry.sync.NotSignedIn
 import io.github.cstone1983.pantry.sync.ServerError
 import java.io.File
 import kotlinx.coroutines.Job
@@ -82,8 +84,10 @@ data class UiMessage(val text: String, val undoEventId: Long? = null, val addToL
 
 /** Where asking Claude about a new barcode stands. */
 enum class ClaudeStep {
-  /** Not asked: the item was found elsewhere, or Claude can't be reached from this phone. */
+  /** Not asked: the item was found elsewhere. */
   OFF,
+  /** Not found, and this phone isn't signed in to the household server, so Claude can't be asked. */
+  SIGNED_OUT,
   ASKING_BARCODE,
   /** Claude didn't know the barcode: a photo of the front is next. */
   NEEDS_PHOTO,
@@ -395,12 +399,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _newItem.value = NewItemState(code, mode)
         val found = runCatching { pantry.lookup.lookup(code) }.getOrNull()
         val url = found?.imageUrl
-        val askClaude = found == null && pantry.sync.auth.signedIn.value
+        val start = ClaudeStart.of(found = found != null, signedIn = pantry.sync.auth.signedIn.value, code = code)
         _newItem.value = _newItem.value?.takeIf { it.code == code }?.copy(
           lookingUp = false, found = found, fetchingPicture = url != null,
-          claude = if (askClaude) ClaudeStep.ASKING_BARCODE else ClaudeStep.OFF,
+          claude = when (start) {
+            ClaudeStart.NONE -> ClaudeStep.OFF
+            ClaudeStart.SIGN_IN -> ClaudeStep.SIGNED_OUT
+            ClaudeStart.BARCODE -> ClaudeStep.ASKING_BARCODE
+            // A short or store code: Claude can't search for it online, so the front photo comes first.
+            ClaudeStart.PHOTO -> ClaudeStep.NEEDS_PHOTO
+          },
         )
-        if (askClaude) askClaudeAboutBarcode(code)
+        if (start == ClaudeStart.BARCODE) askClaudeAboutBarcode(code)
         if (url != null) {
           val file = images.download(url)
           val now = _newItem.value
@@ -421,9 +431,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val answer = runCatching { pantry.sync.identifyByBarcode(code) }
     val now = _newItem.value?.takeIf { it.code == code && it.claude == ClaudeStep.ASKING_BARCODE } ?: return
     val a = answer.getOrNull()
+    val problem = answer.exceptionOrNull()
     _newItem.value = when {
-      // Not set up, used up for today, or the server can't be reached: leave Claude out quietly.
-      a == null -> now.copy(claude = ClaudeStep.OFF)
+      // Claude is switched off or used up for today: say so, since a photo wouldn't help either.
+      a == null && problem is ServerError && problem.status == 503 ->
+        now.copy(claude = ClaudeStep.FAILED, claudeProblem = claudeProblem(problem))
+      a == null && problem is NotSignedIn -> now.copy(claude = ClaudeStep.SIGNED_OUT)
+      // Anything else (a bad answer, a dropped connection): still offer the photo rather than go quiet.
+      a == null -> now.copy(claude = ClaudeStep.NEEDS_PHOTO)
       a.known -> now.copy(claude = ClaudeStep.ANSWERED, claudeAnswer = a, fetchingPicture = a.image != null)
       else -> now.copy(claude = ClaudeStep.NEEDS_PHOTO)
     }
@@ -505,7 +520,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   private suspend fun askClaudeAboutPhoto(file: File) {
     val pending = _newItem.value ?: return
     val answer = runCatching {
-      if (pending.noBarcode) pantry.sync.identifyItemPhoto(file) else pantry.sync.identifyByPhoto(pending.code, file)
+      // The server keeps photo answers by barcode; a code it can't take is asked like a photo with no barcode.
+      if (pending.noBarcode || Barcodes.serverForm(pending.code) == null) pantry.sync.identifyItemPhoto(file)
+      else pantry.sync.identifyByPhoto(pending.code, file)
     }
     val now = _newItem.value?.takeIf { it.code == pending.code && it.noBarcode == pending.noBarcode && it.own == file && it.claude == ClaudeStep.READING_PHOTO } ?: return
     val a = answer.getOrNull()
@@ -637,7 +654,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val b = if (claude != null) brand?.trim()?.ifEmpty { null } else found?.brand
         val sz = if (claude != null) size?.trim()?.ifEmpty { null } else found?.size
         val p = repo.createProduct(name, category, brand = b, size = sz, barcode = pending.code.takeUnless { pending.noBarcode })
-        if (claude != null && !pending.noBarcode) rememberClaudeAnswer(pending.code, claude, name, b, sz, category)
+        if (claude != null && !pending.noBarcode && Barcodes.serverForm(pending.code) != null) rememberClaudeAnswer(pending.code, claude, name, b, sz, category)
         runCatching { attachPicture(p, pending) }
         val (result, mode) = when (action) {
           NewItemAction.STOCK ->

@@ -178,8 +178,7 @@ class SyncManager(
   /** The barcode as the server takes it: the first digits-only form, as [lookup] sends. */
   private fun serverForm(code: String): String {
     if (!auth.signedIn.value) throw NotSignedIn()
-    return Barcodes.lookupForms(code).firstOrNull { it.length in 6..14 && it.all(Char::isDigit) }
-      ?: throw IOException("Not a barcode the server looks up")
+    return Barcodes.serverForm(code) ?: throw IOException("Not a barcode the server looks up")
   }
 
   /** Asks Claude what this barcode is. Throws when the server or Claude can't be used. */

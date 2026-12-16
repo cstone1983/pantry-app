@@ -36,6 +36,13 @@ object Barcodes {
     return if (isValidGtin(upcA)) upcA else null
   }
 
+  /**
+   * The form the household server takes (6 to 14 digits, tried as [lookupForms] orders them), or
+   * null for a code it can't look up, such as a shop's own short number or a code with letters.
+   */
+  fun serverForm(code: String): String? =
+    lookupForms(code).firstOrNull { it.length in 6..14 && it.all(Char::isDigit) }
+
   /** The forms worth trying in an online lookup, the stored form first. */
   fun lookupForms(code: String): List<String> {
     val out = LinkedHashSet<String>()
@@ -43,5 +50,26 @@ object Barcodes {
     if (code.length == 13 && code.startsWith("0")) out += code.substring(1)
     expandUpcE(code)?.let { out += it; out += "0$it" }
     return out.toList()
+  }
+}
+
+/** How Claude joins in when a new barcode was scanned. */
+enum class ClaudeStart {
+  /** A lookup found it, so Claude isn't needed. */
+  NONE,
+  /** This phone isn't signed in to the household server, so Claude can't be asked. */
+  SIGN_IN,
+  /** Ask Claude about the barcode first; a photo of the front comes next if it doesn't know. */
+  BARCODE,
+  /** A code no online list or server lookup takes (a shop's own number): go straight to a photo. */
+  PHOTO;
+
+  companion object {
+    fun of(found: Boolean, signedIn: Boolean, code: String): ClaudeStart = when {
+      found -> NONE
+      !signedIn -> SIGN_IN
+      Barcodes.serverForm(code) == null -> PHOTO
+      else -> BARCODE
+    }
   }
 }
