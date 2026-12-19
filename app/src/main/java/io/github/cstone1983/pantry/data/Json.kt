@@ -85,6 +85,7 @@ class UndoRecord {
   private val batches = LinkedHashMap<String, BatchEntity>()
   private val listItems = LinkedHashMap<String, ListItemEntity>()
   private val products = LinkedHashMap<String, ProductEntity>()
+  private val barcodes = LinkedHashMap<String, BarcodeEntity>()
 
   fun before(b: BatchEntity) { batches.putIfAbsent(b.id, b) }
   fun created(b: BatchEntity) { batches.putIfAbsent(b.id, b.copy(deleted = true)) }
@@ -92,16 +93,24 @@ class UndoRecord {
   fun created(i: ListItemEntity) { listItems.putIfAbsent(i.id, i.copy(deleted = true)) }
   fun before(p: ProductEntity) { products.putIfAbsent(p.id, p) }
   fun created(p: ProductEntity) { products.putIfAbsent(p.id, p.copy(deleted = true)) }
+  fun before(b: BarcodeEntity) { barcodes.putIfAbsent(b.code, b) }
 
-  val isEmpty: Boolean get() = batches.isEmpty() && listItems.isEmpty() && products.isEmpty()
+  val isEmpty: Boolean get() = batches.isEmpty() && listItems.isEmpty() && products.isEmpty() && barcodes.isEmpty()
 
   fun toJson(): String = JSONObject()
     .put("batches", Json.array(batches.values.toList(), Json::batch))
     .put("listItems", Json.array(listItems.values.toList(), Json::listItem))
     .put("products", Json.array(products.values.toList(), Json::product))
+    .put("barcodes", Json.array(barcodes.values.toList(), Json::barcode))
     .toString()
 
-  data class Parsed(val batches: List<BatchEntity>, val listItems: List<ListItemEntity>, val products: List<ProductEntity>)
+  data class Parsed(
+    val batches: List<BatchEntity>,
+    val listItems: List<ListItemEntity>,
+    val products: List<ProductEntity>,
+    /** Barcodes as they were; only merging items moves them. Older history entries have none. */
+    val barcodes: List<BarcodeEntity> = emptyList(),
+  )
 
   companion object {
     fun parse(json: String): Parsed {
@@ -110,6 +119,7 @@ class UndoRecord {
         Json.list(o.optJSONArray("batches"), Json::batchFrom),
         Json.list(o.optJSONArray("listItems"), Json::listItemFrom),
         Json.list(o.optJSONArray("products"), Json::productFrom),
+        Json.list(o.optJSONArray("barcodes"), Json::barcodeFrom),
       )
     }
   }

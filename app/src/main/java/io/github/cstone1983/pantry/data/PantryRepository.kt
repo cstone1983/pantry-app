@@ -162,6 +162,80 @@ class PantryRepository(val db: PantryDatabase, private val clock: Clock = Clock.
     ActionResult("Deleted ${p.name}", id, productId)
   }
 
+  /**
+   * Makes two items one. [keepId] stays, named [name]: everything of [otherId] in stock moves to it
+   * (each pile keeps its own place and dates, so the counts add up), its barcodes all scan as the
+   * kept item, and its shopping-list lines join the kept item's. The kept item's picture and
+   * settings win; the other only fills what the kept one doesn't have. Can be undone.
+   */
+  suspend fun mergeProducts(keepId: String, otherId: String, name: String? = null): ActionResult = db.withTransaction {
+    if (keepId == otherId) return@withTransaction ActionResult("That's the same item")
+    val keep = dao.product(keepId)?.takeIf { !it.deleted } ?: return@withTransaction ActionResult("Item not found")
+    val other = dao.product(otherId)?.takeIf { !it.deleted } ?: return@withTransaction ActionResult("Item not found")
+    val finalName = name?.trim()?.ifEmpty { null } ?: keep.name
+    val undo = UndoRecord().apply { before(keep); before(other) }
+    val t = now()
+
+    val moved = dao.batchesFor(otherId)
+    moved.forEach { undo.before(it); dao.upsertBatch(it.copy(productId = keepId, updatedAt = t)) }
+    val codes = dao.barcodesFor(otherId)
+    codes.forEach { undo.before(it); dao.upsertBarcode(it.copy(productId = keepId, updatedAt = t)) }
+
+    val lines = dao.listItems()
+    lines.filter { it.productId == otherId }.forEach { line ->
+      undo.before(line)
+      val joinable = if (line.checked) null else lines.firstOrNull { it.productId == keepId && !it.checked }
+      if (joinable != null) {
+        undo.before(joinable)
+        val cur = dao.listItem(joinable.id) ?: joinable
+        dao.upsertListItem(
+          cur.copy(
+            qty = cur.qty + line.qty,
+            note = listOf(cur.note, line.note).filter { it.isNotBlank() }.distinct().joinToString("; "),
+            updatedAt = t,
+          ),
+        )
+        dao.upsertListItem(line.copy(deleted = true, updatedAt = t))
+      } else {
+        dao.upsertListItem(line.copy(productId = keepId, name = finalName, updatedAt = t))
+      }
+    }
+    lines.filter { it.productId == keepId && it.name != finalName }.forEach {
+      val cur = dao.listItem(it.id) ?: it
+      if (!cur.deleted) { undo.before(it); dao.upsertListItem(cur.copy(name = finalName, updatedAt = t)) }
+    }
+
+    // The other item's picture moves over only when the kept one has none and wasn't cleared on purpose.
+    val takePicture = keep.imageFile == null && keep.imageSource != IMAGE_NONE && other.imageFile != null
+    dao.upsertProduct(
+      keep.copy(
+        name = finalName,
+        brand = keep.brand ?: other.brand,
+        size = keep.size ?: other.size,
+        category = if (keep.category == "other") other.category else keep.category,
+        notes = listOf(keep.notes, other.notes).filter { it.isNotBlank() }.distinct().joinToString("\n"),
+        minQty = maxOf(keep.minQty, other.minQty),
+        staple = keep.staple || other.staple,
+        neverExpires = keep.neverExpires && other.neverExpires,
+        shelfLifeDays = keep.shelfLifeDays ?: other.shelfLifeDays,
+        defaultLocationId = keep.defaultLocationId ?: other.defaultLocationId,
+        imageFile = if (takePicture) other.imageFile else keep.imageFile,
+        imageSource = if (takePicture) other.imageSource else keep.imageSource,
+        imageUrl = keep.imageUrl ?: other.imageUrl,
+        updatedAt = t,
+      ),
+    )
+    // The other item's file now belongs to the kept one, so the removed row lets go of it.
+    dao.upsertProduct(other.copy(deleted = true, imageFile = if (takePicture) null else other.imageFile, updatedAt = t))
+    val stockMoved = moved.sumOf { it.count }
+    val id = event(EventType.EDITED, "Merged ${other.name} into $finalName", keepId, undo)
+    val parts = buildList {
+      if (stockMoved > 0) add("$stockMoved in stock moved over")
+      if (codes.isNotEmpty()) add(if (codes.size == 1) "its barcode now scans as $finalName" else "its ${codes.size} barcodes now scan as $finalName")
+    }
+    ActionResult("Merged ${other.name} into $finalName" + (if (parts.isEmpty()) "" else ": " + parts.joinToString(", ")), id, keepId)
+  }
+
   // ---- Pictures ----
 
   /**
@@ -605,6 +679,7 @@ class PantryRepository(val db: PantryDatabase, private val clock: Clock = Clock.
     }
     parsed.batches.forEach { dao.upsertBatch(it.copy(updatedAt = now())) }
     parsed.listItems.forEach { dao.upsertListItem(it.copy(updatedAt = now())) }
+    parsed.barcodes.forEach { dao.upsertBarcode(it.copy(updatedAt = now())) }
     dao.updateEvent(e.copy(undone = true))
     dao.insertEvent(EventEntity(at = now(), type = EventType.UNDO.name, summary = "Undid: ${e.summary}", productId = e.productId))
     ActionResult("Undid: ${e.summary}")

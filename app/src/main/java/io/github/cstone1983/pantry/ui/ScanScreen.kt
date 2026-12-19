@@ -106,6 +106,7 @@ import com.google.mlkit.vision.common.InputImage
 import io.github.cstone1983.pantry.domain.Categories
 import io.github.cstone1983.pantry.domain.ClaudeAnswer
 import io.github.cstone1983.pantry.domain.ExpiryChoice
+import io.github.cstone1983.pantry.domain.ItemMatch
 import io.github.cstone1983.pantry.domain.NewItemAction
 import io.github.cstone1983.pantry.domain.ScanDebouncer
 import io.github.cstone1983.pantry.domain.ScanMode
@@ -725,7 +726,17 @@ internal fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSt
   // A loose item (produce, bulk) is counted by the piece, so Claude's count and unit matter more than a size.
   val loose = usingClaude && pending.claudeAnswer?.loose == true
   val unit = pending.claudeAnswer?.takeIf { usingClaude }?.unit?.takeIf { it != "each" }
-  val known = if (pending.noBarcode) state.products.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } else null
+  // Saving under the exact name of a saved item adds to that item (PantryRepository.createProduct).
+  val known = name.trim().takeIf { it.isNotEmpty() }?.let { n -> state.products.firstOrNull { it.name.equals(n, ignoreCase = true) } }
+  // Items "It's different" was said to, in this dialog.
+  var notThese by remember(pending.code) { mutableStateOf(setOf<String>()) }
+  // What the lookup or Claude called it, to look for an item already saved under another wording.
+  val likeName = name.ifBlank { pending.claudeAnswer?.name.orEmpty() }.trim()
+  val likeBrand = brand.ifBlank { found?.brand ?: pending.claudeAnswer?.brand.orEmpty() }.trim().ifEmpty { null }
+  val like = likeName.takeIf { it.isNotEmpty() }?.let { ItemMatch.Item("", it, likeBrand) }
+  val suggestion = if (known != null || like == null || pending.lookingUp) null else {
+    ItemMatch.matches(like, state.matchItems()).firstOrNull { it.item.id !in notThese }?.let { state.product(it.item.id) }
+  }
   LaunchedEffect(found) {
     if (found != null && !filled) {
       filled = true
@@ -748,7 +759,7 @@ internal fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSt
           Text(pending.code, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (linking) {
-          state.products.forEach { p -> TextButton(onClick = { vm.linkNewItem(p.id) }) { Text(p.name) } }
+          ItemPicker(state, like, excludeId = null) { vm.linkNewItem(it.id) }
         } else {
           when {
             pending.noBarcode -> if (pending.claude == ClaudeStep.OFF) Text(
@@ -774,13 +785,50 @@ internal fun NewItemDialog(vm: MainViewModel, state: UiState, pending: NewItemSt
           }, frontPhoto = frontPhoto)
           // With no barcode, a new photo is a new question for Claude, not just a new picture.
           if (!pending.lookingUp) NewItemPicture(vm, pending, category, if (pending.noBarcode) frontPhoto else photos)
+          suggestion?.let { same ->
+            // Its own usual place, unless a place was picked here or on the Scan screen.
+            val samePlace = locationId
+              ?: same.defaultLocationId?.takeIf { id -> state.locations.any { it.id == id } }
+              ?: placeId
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
+              Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Is this ${same.name}? You have ${state.inStock(same.id)} in stock.", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                  if (pending.noBarcode) "Yes adds to that item instead of making a new one."
+                  else "Yes adds to that item and remembers this barcode for it.",
+                  style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Button(
+                    enabled = samePlace != null,
+                    onClick = {
+                      vm.saveNewItem(
+                        name.trim().ifEmpty { same.name }, category, samePlace!!, count, expiry, action,
+                        brand = brand, size = size, intoProductId = same.id,
+                      )
+                    },
+                  ) {
+                    Text(
+                      when (action) {
+                        NewItemAction.STOCK -> "Yes, add to it"
+                        NewItemAction.LIST -> "Yes, list it"
+                        NewItemAction.SAVE -> "Yes, same item"
+                      },
+                    )
+                  }
+                  TextButton(onClick = { notThese = notThese + same.id }) { Text("It's different") }
+                }
+              }
+            }
+          }
           OutlinedTextField(
             name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
           )
           known?.let {
             Text(
-              "You already have ${it.name}. Saving adds to it.",
+              if (pending.noBarcode) "You already have ${it.name}. Saving adds to it."
+              else "You already have ${it.name}. Saving adds to it and remembers this barcode for it.",
               style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }

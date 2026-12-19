@@ -536,4 +536,49 @@ class PantryRepositoryTest {
     assertNull(p.imageFile)
     assertNull(p.imageUrl)
   }
+
+  @Test fun mergingJoinsStockBarcodesAndListAndCanBeUndone() = runBlocking {
+    val a = repo.createProduct("Italian Sauce Traditional", brand = "Prego", barcode = "0051000025494")
+    val b = repo.createProduct("Traditional Italian Sauce", brand = "Prego", barcode = "0645999943206")
+    repo.addStock(a.id, pantry.id, 1)
+    repo.addStock(b.id, fridge.id, 2)
+    repo.addToList(b.name, b.id, 1)
+    repo.addToList(a.name, a.id, 2)
+
+    val r = repo.mergeProducts(a.id, b.id, "Traditional Italian Sauce")
+    assertNotNull(r.eventId)
+    assertEquals(3, total(a.id))
+    assertEquals(setOf(pantry.id, fridge.id), stock(a.id).map { it.locationId }.toSet())
+    assertEquals(0, total(b.id))
+    assertTrue(repo.dao.product(b.id)!!.deleted)
+    assertEquals("Traditional Italian Sauce", repo.dao.product(a.id)!!.name)
+    assertEquals(a.id, repo.productForBarcode("0051000025494")?.id)
+    assertEquals(a.id, repo.productForBarcode("0645999943206")?.id)
+    val lines = openList()
+    assertEquals(1, lines.size)
+    assertEquals(3, lines.single().qty)
+    assertEquals(a.id, lines.single().productId)
+
+    repo.undo(r.eventId)
+    assertEquals(1, total(a.id))
+    assertEquals(2, total(b.id))
+    assertEquals("Italian Sauce Traditional", repo.dao.product(a.id)!!.name)
+    assertFalse(repo.dao.product(b.id)!!.deleted)
+    assertEquals(b.id, repo.productForBarcode("0645999943206")?.id)
+    assertEquals(setOf(a.id, b.id), openList().map { it.productId }.toSet())
+  }
+
+  @Test fun mergingKeepsTheKeptItemsSettingsAndFillsGaps() = runBlocking {
+    val a = repo.createProduct("Taco Shells", brand = "Old El Paso")
+    val b = repo.createProduct("Crunchy Taco Shells", size = "18 shells")
+    repo.updateProduct(repo.dao.product(b.id)!!.copy(minQty = 2, staple = true))
+    repo.mergeProducts(a.id, b.id)
+    val kept = repo.dao.product(a.id)!!
+    assertEquals("Taco Shells", kept.name)
+    assertEquals("Old El Paso", kept.brand)
+    assertEquals("18 shells", kept.size)
+    assertEquals(2, kept.minQty)
+    assertTrue(kept.staple)
+    assertEquals("That's the same item", repo.mergeProducts(a.id, a.id).message)
+  }
 }

@@ -76,6 +76,7 @@ sealed interface Overlay {
   data object Settings : Overlay
   data object Items : Overlay
   data object Family : Overlay
+  data object Duplicates : Overlay
 }
 
 @Composable
@@ -185,6 +186,7 @@ fun PantryRoot(vm: MainViewModel, startTab: Tab?, onStartTabUsed: () -> Unit) {
             Overlay.Settings -> SettingsScreen(vm, state, open, close)
             Overlay.Items -> ItemsScreen(vm, state, { open(Overlay.Product(it)) }, close)
             Overlay.Family -> FamilyScreen(vm, close)
+            Overlay.Duplicates -> DuplicatesScreen(vm, state, { open(Overlay.Product(it)) }, close)
             null -> when (tab) {
               Tab.STOCK -> StockScreen(vm, state) { open(Overlay.Product(it)) }
               Tab.SOON -> SoonScreen(vm, state) { open(Overlay.Product(it)) }

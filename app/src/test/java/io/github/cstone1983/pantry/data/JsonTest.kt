@@ -32,4 +32,11 @@ class JsonTest {
     assertEquals(2, parsed.batches.first { it.id == b.id }.count)
     assertEquals(true, parsed.batches.first { it.id == made.id }.deleted)
   }
+
+  @Test fun undoRecordKeepsBarcodesAndOlderRecordsHaveNone() {
+    val u = UndoRecord()
+    u.before(BarcodeEntity(code = "0051000025494", productId = "p1", updatedAt = 5))
+    assertEquals(listOf(BarcodeEntity(code = "0051000025494", productId = "p1", updatedAt = 5)), UndoRecord.parse(u.toJson()).barcodes)
+    assertEquals(emptyList<BarcodeEntity>(), UndoRecord.parse("{\"batches\":[],\"listItems\":[],\"products\":[]}").barcodes)
+  }
 }
