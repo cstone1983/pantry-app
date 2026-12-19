@@ -60,6 +60,11 @@ class Settings(context: Context) {
     get() = prefs.getString("startTab", null) ?: "STOCK"
     set(v) = prefs.edit().putString("startTab", v).apply()
 
+  /** Pairs of items marked "Not the same" on the duplicates page (ItemMatch.pairKey), so they stop showing. */
+  var notSamePairs: Set<String>
+    get() = prefs.getStringSet("notSamePairs", null)?.toSet() ?: emptySet()
+    set(v) = prefs.edit().putStringSet("notSamePairs", v.toSet()).apply()
+
   /** Places added once by an app update, so removing one later sticks. */
   fun placeAdded(name: String): Boolean = prefs.getBoolean("placeAdded:$name", false)
   fun markPlaceAdded(name: String) = prefs.edit().putBoolean("placeAdded:$name", true).apply()

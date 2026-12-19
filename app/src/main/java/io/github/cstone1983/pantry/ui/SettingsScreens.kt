@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Group
@@ -70,6 +71,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.LaunchedEffect
 import io.github.cstone1983.pantry.domain.Categories
 import io.github.cstone1983.pantry.domain.Household
+import io.github.cstone1983.pantry.domain.ItemMatch
 import io.github.cstone1983.pantry.domain.ItemSearch
 import io.github.cstone1983.pantry.domain.TextSize
 import io.github.cstone1983.pantry.domain.ThemeChoice
@@ -135,6 +137,13 @@ fun SettingsScreen(vm: MainViewModel, state: UiState, open: (Overlay) -> Unit, o
         NavRow(Icons.Filled.Inventory2, "All items", "$items saved · $inStock in stock · search by name, brand or barcode") {
           open(Overlay.Items)
         }
+        RowDivider()
+        val notSame by vm.notSame.collectAsStateWithLifecycle()
+        val pairs = remember(state.products, notSame) { ItemMatch.likelyPairs(state.matchItems(), notSame).size }
+        NavRow(
+          Icons.Filled.ContentCopy, "Possible duplicates",
+          if (pairs == 0) "None found · items that look like the same thing show here" else "$pairs ${if (pairs == 1) "pair looks" else "pairs look"} alike · merge them or mark them different",
+        ) { open(Overlay.Duplicates) }
         RowDivider()
         NavRow(Icons.Filled.Place, "Places", state.locations.joinToString(", ") { it.name }.ifEmpty { "None yet" }) {
           open(Overlay.Places)

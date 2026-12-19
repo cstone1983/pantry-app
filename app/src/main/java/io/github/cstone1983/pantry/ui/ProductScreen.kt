@@ -64,6 +64,7 @@ fun ProductScreen(vm: MainViewModel, state: UiState, productId: String, onBack: 
   val batches = state.batches.filter { it.product.id == productId }.sortedWith(compareBy({ it.location?.sortOrder }, { it.batch.expiresOn ?: Long.MAX_VALUE }))
   var adding by remember { mutableStateOf(false) }
   var deleting by remember { mutableStateOf(false) }
+  var merging by remember { mutableStateOf(false) }
   val lead = vm.settings.leadDays
 
   Column(Modifier.fillMaxSize()) {
@@ -104,12 +105,16 @@ fun ProductScreen(vm: MainViewModel, state: UiState, productId: String, onBack: 
         }
       }
 
+      if (state.products.size > 1) {
+        TextButton(onClick = { merging = true }) { Text("Merge with another item") }
+      }
       TextButton(onClick = { deleting = true }) { Text("Delete this item", color = MaterialTheme.colorScheme.error) }
       Text("")
     }
   }
 
   if (adding) AddStockDialog(vm, state, product) { adding = false }
+  if (merging) MergePickDialog(vm, state, product) { merging = false }
   if (deleting) {
     ConfirmDialog(
       "Delete ${product.name}?", "This removes the item and everything of it in stock. You can undo it right after.",

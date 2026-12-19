@@ -21,6 +21,7 @@ import io.github.cstone1983.pantry.domain.Categories
 import io.github.cstone1983.pantry.domain.ClaudeAnswer
 import io.github.cstone1983.pantry.domain.ExpiryChoice
 import io.github.cstone1983.pantry.domain.Household
+import io.github.cstone1983.pantry.domain.ItemMatch
 import io.github.cstone1983.pantry.domain.Level
 import io.github.cstone1983.pantry.domain.LocationKind
 import io.github.cstone1983.pantry.domain.LookupResult
@@ -256,6 +257,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   fun editBatch(batchId: String, count: Int, expiresOn: Long?) = act { repo.editBatch(batchId, count, expiresOn) }
   fun updateProduct(p: ProductEntity) = act { repo.updateProduct(p) }
   fun deleteProduct(productId: String) = act { repo.deleteProduct(productId) }
+
+  /** Makes [otherId] part of [keepId], named [name]; see PantryRepository.mergeProducts. */
+  fun mergeItems(keepId: String, otherId: String, name: String) = act { repo.mergeProducts(keepId, otherId, name) }
+
+  /** Pairs marked "Not the same" on the duplicates page. */
+  private val _notSame = MutableStateFlow(settings.notSamePairs)
+  val notSame: StateFlow<Set<String>> = _notSame.asStateFlow()
+
+  fun markNotSame(a: String, b: String) {
+    val next = _notSame.value + ItemMatch.pairKey(a, b)
+    settings.notSamePairs = next
+    _notSame.value = next
+  }
   fun detachBarcode(code: String) = viewModelScope.launch { repo.detachBarcode(code) }
   fun undo(eventId: Long? = null) = act { repo.undo(eventId) }
 
@@ -627,6 +641,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Brand and size as shown when the owner kept Claude's answer; otherwise the lookup's. */
     brand: String? = null,
     size: String? = null,
+    /** An item already saved that this is the same as: the barcode joins it instead of making a new one. */
+    intoProductId: String? = null,
   ) {
     val pending = _newItem.value ?: return
     _newItem.value = null
@@ -636,9 +652,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val claude = pending.claudeAnswer?.takeIf { pending.claude == ClaudeStep.USED }
         val b = if (claude != null) brand?.trim()?.ifEmpty { null } else found?.brand
         val sz = if (claude != null) size?.trim()?.ifEmpty { null } else found?.size
-        val p = repo.createProduct(name, category, brand = b, size = sz, barcode = pending.code.takeUnless { pending.noBarcode })
+        val into = intoProductId?.let { repo.dao.product(it) }?.takeIf { !it.deleted }
+        val p = if (into != null) {
+          if (!pending.noBarcode) repo.attachBarcode(pending.code, into.id)
+          into
+        } else {
+          repo.createProduct(name, category, brand = b, size = sz, barcode = pending.code.takeUnless { pending.noBarcode })
+        }
         if (claude != null && !pending.noBarcode) rememberClaudeAnswer(pending.code, claude, name, b, sz, category)
-        runCatching { attachPicture(p, pending) }
+        if (into != null && (into.imageFile != null || into.imageSource == IMAGE_NONE)) {
+          // The item already has its picture (or had it taken off): keep that one.
+          pending.downloaded?.delete()
+          pending.own?.delete()
+        } else {
+          runCatching { attachPicture(p, pending) }
+        }
         val (result, mode) = when (action) {
           NewItemAction.STOCK ->
             if (pending.mode == ScanMode.PUT_AWAY) repo.putAwayScan(p.id, count, locationId, expiry) to ScanMode.PUT_AWAY
