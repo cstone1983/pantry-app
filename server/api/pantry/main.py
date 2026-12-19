@@ -9,9 +9,9 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
-from . import VERSION, db, directory, household, identify, images, lookup, secrets, sync
+from . import VERSION, db, directory, household, identify, images, live, lookup, secrets, sync
 from .auth import User, require_user
 from .config import settings
 
@@ -95,10 +95,16 @@ async def household_add(request: Request, user: User = Depends(require_owner)) -
         raise HTTPException(400, "Send JSON") from None
     if not isinstance(body, dict):
         raise HTTPException(400, "Send a JSON object")
+    name = str(body.get("username") or "")
+    where = _place(user)
     try:
-        return household.add(str(body.get("username") or ""), str(body.get("name") or ""), user.username, _place(user))
+        result = household.add(name, str(body.get("name") or ""), user.username, where)
     except household.BadMember as exc:
         raise HTTPException(400, str(exc)) from None
+    # The person's own stock may have moved into the group: both pantries changed.
+    live.hub.notify(where.pantry)
+    live.hub.notify(household.own_pantry(name))
+    return result
 
 
 @app.get("/household/people")
@@ -113,8 +119,11 @@ def household_people(user: User = Depends(require_owner)) -> dict:
 
 @app.delete("/household/members/{username}")
 def household_remove(username: str, user: User = Depends(require_owner)) -> dict:
+    where = _place(user)
     try:
-        return household.remove(username, user.username, _place(user))
+        result = household.remove(username, user.username, where)
+        live.hub.notify(where.pantry)
+        return result
     except household.BadMember as exc:
         raise HTTPException(400, str(exc)) from None
     except LookupError as exc:
@@ -241,9 +250,24 @@ async def sync_push(request: Request, user: User = Depends(require_user)) -> dic
     if isinstance(held, str) and held and held != user.pantry:
         raise HTTPException(409, "This account now uses another pantry")
     try:
-        return sync.push(device, body.get("ops"), user.pantry)
+        result = sync.push(device, body.get("ops"), user.pantry)
     except sync.BadOp as exc:
         raise HTTPException(400, str(exc)) from None
+    if result.get("applied"):
+        live.hub.notify(user.pantry, result.get("seq", 0), device)
+    return result
+
+
+@app.get("/sync/events")
+async def sync_events(request: Request, user: User = Depends(require_user)) -> StreamingResponse:
+    """Stays open while the app is on screen and says when this pantry changes (see live.py)."""
+    if live.busy():
+        raise HTTPException(503, "Too many phones are listening; sync still works")
+    return StreamingResponse(
+        live.stream(user.pantry, request.is_disconnected),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/sync/pull")

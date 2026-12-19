@@ -8,6 +8,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -105,6 +107,48 @@ class ServerClient(
 
   override suspend fun counts(): JSONObject = json("GET", "/sync/counts")
 
+  /**
+   * Keeps /sync/events open and hands over each live notice until the server ends the stream
+   * (it does every few minutes, so the next try carries a fresh sign-in). Throws [ServerError]
+   * 404 when the server is older than live notices. Cancelling the caller closes the connection.
+   */
+  suspend fun listen(onEvent: (LiveEvents.Event) -> Unit) {
+    val base = ServerAddress.clean(baseUrl()) ?: throw IOException("The household server's address isn't set")
+    val bearer = token() ?: throw NotSignedIn()
+    withContext(Dispatchers.IO) {
+      val c = URL("$base/sync/events").openConnection() as HttpURLConnection
+      // A blocking read doesn't notice cancelling; closing the connection ends it.
+      val closer = launch {
+        try {
+          awaitCancellation()
+        } finally {
+          runCatching { c.disconnect() }
+        }
+      }
+      try {
+        c.instanceFollowRedirects = false
+        c.connectTimeout = timeoutMs
+        // The server pings every 20 seconds; no word for a minute means the line is dead.
+        c.readTimeout = LIVE_READ_TIMEOUT_MS
+        c.requestMethod = "GET"
+        c.setRequestProperty("Authorization", "Bearer $bearer")
+        c.setRequestProperty("Accept", "text/event-stream")
+        c.setRequestProperty("Cache-Control", "no-cache")
+        c.setRequestProperty("User-Agent", "PantryApp (Android)")
+        val code = c.responseCode
+        if (code !in 200..299) {
+          val text = runCatching { c.errorStream?.use { readCapped(it, 4096) }?.let { String(it) } }.getOrNull().orEmpty()
+          val detail = runCatching { JSONObject(text).optString("detail") }.getOrNull().orEmpty()
+          throw ServerError(code, detail.ifBlank { "The household server answered $code" })
+        }
+        c.inputStream.bufferedReader().use { LiveEvents.read(it, onEvent = onEvent) }
+      } finally {
+        closer.cancel()
+        c.disconnect()
+      }
+    }
+  }
+
   private suspend fun json(method: String, path: String, body: JSONObject? = null): JSONObject {
     val bytes = call(method, path, body?.toString()?.toByteArray(), body?.let { "application/json" }, "application/json")
     return JSONObject(String(bytes))
@@ -165,6 +209,7 @@ class ServerClient(
     private const val MAX_BODY = 32 * 1024 * 1024
     /** The server gives Claude up to two minutes; wait a little longer than that. */
     private const val CLAUDE_TIMEOUT_MS = 150_000
+    private const val LIVE_READ_TIMEOUT_MS = 60_000
   }
 }
 

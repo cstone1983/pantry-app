@@ -265,9 +265,8 @@ private suspend fun writeText(context: Context, uri: Uri, text: String): Boolean
   }.getOrDefault(false)
 }
 
-private enum class JoinStep { MOVE, SWITCH_WITH_BACKUP, SWITCH }
 
-/** Whether this phone is signed in to the household server, and signing in, out, and sharing. */
+/** Whether this phone is signed in to the household server and backed up there, and signing in and out. */
 @Composable
 private fun HouseholdServerSection(vm: MainViewModel) {
   val context = LocalContext.current
@@ -275,7 +274,7 @@ private fun HouseholdServerSection(vm: MainViewModel) {
   val s = vm.settings
   val sync by vm.syncStatus.collectAsStateWithLifecycle()
   var address by remember { mutableStateOf(s.serverUrl) }
-  var step by remember { mutableStateOf<JoinStep?>(null) }
+  var choosing by remember { mutableStateOf(false) }
   var confirmSignOut by remember { mutableStateOf(false) }
   val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> vm.finishSignIn(r.data) }
   val backupThenSwitch = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -290,7 +289,7 @@ private fun HouseholdServerSection(vm: MainViewModel) {
   StatusLine(
     ok = sync.signedIn,
     title = if (sync.signedIn) "Signed in" + (sync.user?.let { " as $it" } ?: "") else "Not signed in",
-    detail = if (sync.signedIn) host else "Kroger and Claude lookups and sharing need the household server",
+    detail = if (sync.signedIn) host else "Backup to the server and Kroger and Claude lookups need signing in",
   )
 
   if (!sync.signedIn) {
@@ -309,22 +308,25 @@ private fun HouseholdServerSection(vm: MainViewModel) {
   }
 
   if (!sync.joined) {
-    Text("This phone's pantry isn't shared yet. Lookups already go through the server.", style = MaterialTheme.typography.bodySmall, color = muted)
-    Button(enabled = !sync.running, onClick = {
-      scope.launch {
-        step = when (vm.serverHasPantry()) {
-          null -> null.also { vm.say("Couldn't reach the household server") }
-          false -> JoinStep.MOVE
-          true -> if (vm.phoneHasItems()) JoinStep.SWITCH_WITH_BACKUP else JoinStep.SWITCH
-        }
-      }
-    }) { Text(if (sync.running) "Working…" else "Share this pantry") }
+    val waiting = when {
+      sync.running -> "Backing up to the server…"
+      sync.needsChoice -> "This phone and the server both have a pantry, so neither was replaced. Pick which to keep."
+      sync.problem != null -> sync.problem!!
+      else -> "Backing up starts by itself once the server answers."
+    }
+    Text(waiting, style = MaterialTheme.typography.bodySmall, color = if (sync.problem != null && !sync.running) MaterialTheme.colorScheme.error else muted)
+    if (sync.needsChoice) {
+      Button(enabled = !sync.running, onClick = { choosing = true }) { Text("Use the server's pantry") }
+    } else {
+      OutlinedButton(enabled = !sync.running, onClick = { vm.connectNow() }) { Text("Try now") }
+    }
   } else {
+    val saved = sync.lastSyncedAt?.let { " Last saved at ${clock.format(Date(it))}." }.orEmpty()
     val line = when {
       sync.running -> "Syncing…"
       sync.problem != null -> sync.problem!!
-      sync.lastSyncedAt != null -> "Shared with the household. Last synced at ${clock.format(Date(sync.lastSyncedAt!!))}."
-      else -> "Shared with the household."
+      sync.live -> "Backed up and live: other phones' changes show right away.$saved"
+      else -> "Backed up to the server.$saved"
     }
     Text(line, style = MaterialTheme.typography.bodySmall, color = if (sync.problem != null && !sync.running) MaterialTheme.colorScheme.error else muted)
     OutlinedButton(enabled = !sync.running, onClick = { vm.syncNow() }) { Text("Sync now") }
@@ -334,28 +336,17 @@ private fun HouseholdServerSection(vm: MainViewModel) {
   if (confirmSignOut) {
     ConfirmDialog(
       "Sign out of the household server?",
-      "Everything stays on this phone. Lookups through Kroger and Claude stop until you sign in again.",
+      "Everything stays on this phone. Backup and lookups through Kroger and Claude stop until you sign in again.",
       "Sign out", onDismiss = { confirmSignOut = false },
     ) { vm.signOut() }
   }
 
-  when (step) {
-    JoinStep.MOVE -> ConfirmDialog(
-      "Move your pantry to the server?",
-      "Everything on this phone goes to the household server, and from then on changes are shared. It all stays on this phone too.",
-      "Move it", onDismiss = { step = null },
-    ) { vm.moveToServer() }
-    JoinStep.SWITCH_WITH_BACKUP -> ConfirmDialog(
-      "Use the household pantry?",
-      "The server already has a pantry, and it replaces what's on this phone. You'll save a backup of this phone first.",
-      "Save backup", onDismiss = { step = null },
+  if (choosing) {
+    ConfirmDialog(
+      "Use the server's pantry?",
+      "It replaces what's on this phone, and from then on this phone stays backed up. You'll save a backup of this phone first.",
+      "Save backup", onDismiss = { choosing = false },
     ) { backupThenSwitch.launch("pantry-backup-${LocalDate.now()}.json") }
-    JoinStep.SWITCH -> ConfirmDialog(
-      "Use the household pantry?",
-      "The server already has a pantry. This phone will use it from now on.",
-      "Use it", onDismiss = { step = null },
-    ) { vm.useHouseholdPantry() }
-    null -> {}
   }
 }
 

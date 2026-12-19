@@ -789,6 +789,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
   fun moveToServer() = viewModelScope.launch { say(sync.moveToServer()) }
 
+  /** Starts backing up now, when it couldn't start by itself (the server didn't answer). */
+  fun connectNow() = viewModelScope.launch { say(sync.connectIfNeeded() ?: sync.status.value.problem ?: "Backed up") }
+
   fun useHouseholdPantry() = viewModelScope.launch { say(sync.useHouseholdPantry()) }
 
   fun signOut() = viewModelScope.launch {

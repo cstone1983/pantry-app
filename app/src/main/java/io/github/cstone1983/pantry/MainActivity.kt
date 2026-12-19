@@ -23,6 +23,7 @@ import io.github.cstone1983.pantry.ui.MainViewModel
 import io.github.cstone1983.pantry.ui.PantryRoot
 import io.github.cstone1983.pantry.ui.PantryTheme
 import io.github.cstone1983.pantry.ui.Tab
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -52,12 +53,28 @@ class MainActivity : ComponentActivity() {
       }
       PantryTheme(look.theme, look.textSize.scale) { PantryRoot(vm, startTab.value) { startTab.value = null } }
     }
-    // While the app is open, pick up the household's changes now and then (only when signed in).
+    // While the app is on screen, keep the live line to the household server open, so changes
+    // from other phones arrive right away.
+    lifecycleScope.launch {
+      repeatOnLifecycle(Lifecycle.State.STARTED) {
+        val sync = (application as? PantryApp)?.sync
+        sync?.setForeground(true)
+        try {
+          awaitCancellation()
+        } finally {
+          sync?.setForeground(false)
+        }
+      }
+    }
+    // Sync each time the app opens, then now and then while the live line isn't open (an older
+    // server, or no signal).
     lifecycleScope.launch {
       repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        val sync = (application as? PantryApp)?.sync
+        sync?.requestSync(0)
         while (true) {
-          (application as? PantryApp)?.sync?.requestSync(0)
           delay(SYNC_EVERY_MS)
+          if (sync?.status?.value?.live != true) sync?.requestSync(0)
         }
       }
     }

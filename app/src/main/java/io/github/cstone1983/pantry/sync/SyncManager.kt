@@ -36,11 +36,17 @@ data class SyncStatus(
   val lastSyncedAt: Long? = null,
   /** Why the last try didn't work, in plain words; null when it did. */
   val problem: String? = null,
+  /** The live line is open: changes from other phones arrive within a second or two. */
+  val live: Boolean = false,
+  /** This phone and the server both have a pantry, so the owner picks which to keep. */
+  val needsChoice: Boolean = false,
 )
 
 /**
- * Runs syncing for the whole app: a little after each change, when the app comes to the front,
- * and on request. Also sends this phone's own photos up and fetches pictures changed elsewhere.
+ * Runs syncing for the whole app: a second after each change, when the app comes to the front,
+ * live while it is on screen (the server says when another phone changed something), and on
+ * request. Once signed in, a phone that isn't backed up yet starts by itself (see [connectIfNeeded]).
+ * Also sends this phone's own photos up and fetches pictures changed elsewhere.
  */
 class SyncManager(
   private val db: PantryDatabase,
@@ -53,7 +59,16 @@ class SyncManager(
   val client = ServerClient(serverUrl, { auth.accessToken() })
   val engine = SyncEngine(db, client)
   private val runLock = Mutex()
+  private val connectLock = Mutex()
   private var pending: Job? = null
+  @Volatile private var foreground = false
+  private val link = LiveLink(
+    scope,
+    listen = { onEvent -> client.listen(onEvent) },
+    myDevice = { engine.deviceId() },
+    onChanged = { delayMs -> requestSync(delayMs) },
+    onLive = { on -> _status.update { it.copy(live = on) } },
+  )
 
   private val _status = MutableStateFlow(SyncStatus(signedIn = auth.signedIn.value))
   val status: StateFlow<SyncStatus> = _status.asStateFlow()
@@ -65,16 +80,62 @@ class SyncManager(
       override fun onInvalidated(tables: Set<String>) = requestSync()
     })
     scope.launch {
-      auth.signedIn.collect { on -> _status.update { it.copy(signedIn = on, user = if (on) it.user else null) } }
+      auth.signedIn.collect { on ->
+        _status.update { it.copy(signedIn = on, user = if (on) it.user else null) }
+        updateLive()
+      }
     }
     scope.launch {
       _status.update { it.copy(joined = engine.isJoined()) }
+      updateLive()
       requestSync(0)
+      connectIfNeeded()
+    }
+  }
+
+  /** The app came on screen (true) or left it (false). The live line is open only while on screen. */
+  fun setForeground(on: Boolean) {
+    foreground = on
+    updateLive()
+    if (on) scope.launch { connectIfNeeded() }
+  }
+
+  private fun updateLive() {
+    val s = _status.value
+    if (foreground && s.signedIn && s.joined) link.start() else link.stop()
+  }
+
+  /**
+   * Starts backing up by itself when signed in and this phone isn't yet: an empty server takes
+   * this phone's pantry; an empty phone (new or reset) takes the server's. When both have one,
+   * nothing is replaced and Settings asks. Returns a line to show, or null when nothing was done.
+   */
+  suspend fun connectIfNeeded(): String? {
+    if (!auth.signedIn.value || engine.isJoined()) return null
+    if (!connectLock.tryLock()) return null
+    try {
+      if (engine.isJoined()) return null
+      val counts = serverCounts()
+      if (counts == null) {
+        _status.update { it.copy(problem = "Couldn't reach the household server, so this phone isn't backed up yet") }
+        return null
+      }
+      val phoneHas = repo.dao.products().isNotEmpty() || repo.dao.listItems().isNotEmpty()
+      return when (JoinPlan.decide(counts.values.any { it > 0 }, phoneHas)) {
+        JoinPlan.SEND -> moveToServer()
+        JoinPlan.TAKE -> useHouseholdPantry()
+        JoinPlan.ASK -> {
+          _status.update { it.copy(needsChoice = true, problem = null) }
+          null
+        }
+      }
+    } finally {
+      connectLock.unlock()
     }
   }
 
   /** Syncs soon. Several changes close together make one sync. */
-  fun requestSync(delayMs: Long = 3000) {
+  fun requestSync(delayMs: Long = 1000) {
     if (!auth.signedIn.value) return
     pending?.cancel()
     pending = scope.launch {
@@ -120,7 +181,8 @@ class SyncManager(
   suspend fun moveToServer(): String = runLock.withLock {
     try {
       if (!engine.joinEmptyServer()) return@withLock "The household server already has a pantry. Use that one on this phone instead."
-      _status.update { it.copy(joined = true, running = true) }
+      _status.update { it.copy(joined = true, running = true, needsChoice = false) }
+      updateLive()
       uploadPhotos()
       afterSync(engine.sync())
       val here = engine.localCounts()
@@ -141,7 +203,10 @@ class SyncManager(
       _status.update { it.copy(running = true) }
       val report = engine.replaceWithServer()
       afterSync(report)
-      _status.update { it.copy(joined = true, running = false, problem = null, lastSyncedAt = System.currentTimeMillis()) }
+      _status.update {
+        it.copy(joined = true, running = false, problem = null, needsChoice = false, lastSyncedAt = System.currentTimeMillis())
+      }
+      updateLive()
       "This phone now uses the household pantry: ${engine.localCounts()[SyncTables.PRODUCTS]} items."
     } catch (e: Exception) {
       val p = explain(e)
@@ -153,14 +218,18 @@ class SyncManager(
   /** Stops using the server on this phone. What is on the phone stays. */
   suspend fun signOut() = runLock.withLock {
     pending?.cancel()
+    link.stop()
     auth.signOut()
-    _status.update { SyncStatus() .copy(joined = engine.isJoined()) }
+    _status.update { SyncStatus().copy(joined = engine.isJoined()) }
   }
 
   fun onSignedIn() {
+    link.reset()
     scope.launch {
       refreshUser()
+      updateLive()
       requestSync(0)
+      connectIfNeeded()
     }
   }
 
